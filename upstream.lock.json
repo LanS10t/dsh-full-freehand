@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/microsoft/FreeHand",
+  "commit": "3a712af82a5a0f3f7097563b7dceae0489e2ed9e",
+  "package": "freehand-ai",
+  "version": "0.1.5",
+  "release": "50ffa8842478ff61982d1b2b543fe8486412566c",
+  "sha256": {
+    "LICENSE": "7df20dcdf9197e9945c14858d41c60f11b52b93e5b69e2b63416b874d598d322",
+    "THIRD_PARTY_NOTICES.md": "d979eb3551f9fdc01cc002607697589dc7a8ab87f66b56ee7f97401b4df7aa1b",
+    "src/freehand/__init__.py": "308a83657c0c5973070b817a9163f48f5183c56a9f8760b9ca0910c6b25a76bb",
+    "src/freehand/modelmetadata.py": "866b7ec53f4e07d646343ad10335239dfc951221675cfd448c560528d6f5ad11",
+    "src/freehand/model-metadata.json": "839a56aa4cf8a88b4a1c88a26176e31f6fbe1c02bdb9cb434f8c7af816a5cfe9",
+    "src/freehand/session.py": "480e690c5e111523d2ced34afd62cec4fa5bea58ba5dcee56b925d37b5a2a7d1",
+    "src/freehand/mcp.py": "485cbcc1a7f0faecddd1740eac75014fad4cd3067f6eafae19038afe8eab1db2",
+    "src/freehand/prompt.md": "aea7a9a804c2c1fa32fc42b90b36dd4cc49cc320afddf1f8ea624766e010802c",
+    "src/freehand/runtime/__init__.py": "23cca71ed66bbd86eeef4b75359163caac7aab2e26e61f5d07c6cfe74d549b58",
+    "src/freehand/runtime/agent.py": "e1f806a89912dbd49b5a2844bc973d0afd5ef94e645613826d4f1224ff1a7dc5",
+    "src/freehand/runtime/auth.py": "78c6b7de40ef6d20244318ef923485a5199ae244ea80e6285c8a7e6e7b62ecb2",
+    "src/freehand/runtime/calltrace.py": "3c5a169fbcd62eae40617717a2c4673092ba7cf2116e92784066eac128b694f9",
+    "src/freehand/runtime/compaction.py": "0ad7fe3786ed42e9aea368d79c4ed0f330bfb518df3a8bb27e22bb02561f1188",
+    "src/freehand/runtime/imagefiles.py": "d7d68f8b98de996b75bcc0d95fdc174cbc64c196a2afd38dddfe1fce78fadd89",
+    "src/freehand/runtime/progress.py": "25f60499c29b53dd9c724105b07adda95262461de8b622378760844184957542",
+    "src/freehand/runtime/providers.py": "59eeafebbc71a41fc28cae1a40c8035a2122526004d3235b2a2b1d619ec0b635",
+    "src/freehand/runtime/pylaunch.py": "517e6706c93e33d607d5f82e80ba7fcd3d48d39f7fb4c32a9e4dca32b06af3b8",
+    "src/freehand/runtime/shellenv.py": "05350892dd6ba03e971f3a09627491728dc404ef2c740a5a6212248aab5fdeff",
+    "src/freehand/runtime/wsclient.py": "fd24c9e236e3ffc841ce02cdf85473a56d2e3a212c88fd365bbb4024ae2e5821"
+  }
+}

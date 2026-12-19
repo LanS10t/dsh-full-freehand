@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-full-freehand",
+    "description": "Choose dsh-full-freehand in a new session. Resume and fork send history, possibly including tool results, to the selected model. Start fresh for isolation. Requires Python and Bash. Windows may require one-time full access even for reads. Reject or stop; stopping does not retract sent input. See /dsh-full-freehand for usage."
+  }
+}

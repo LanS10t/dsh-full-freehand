@@ -1,0 +1,11 @@
+node_modules/
+__pycache__/
+*.pyc
+.dsh-full-freehand/
+.venv/
+dist/
+*.tgz
+*.log
+.env*
+.npmrc
+evidence/

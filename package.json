@@ -1,0 +1,56 @@
+{
+  "name": "dsh-full-freehand",
+  "version": "0.1.7",
+  "description": "Microsoft FreeHand 智能体：原始模型循环、可编辑上下文与 DSH 权限管线",
+  "license": "MIT",
+  "private": true,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LanS10t/dsh-full-freehand.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.3.0-rc.3 <0.4.0"
+  },
+  "exports": {
+    ".": "./src/host.mjs",
+    "./tool": "./src/tool.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./tool/locale/*.json": "./locale/*.json",
+    "./tool/icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "cordis.patch.yml",
+    "demo/*.mjs",
+    "src/*.mjs",
+    "src/*.py",
+    "src/bash.json",
+    "locale/*.json",
+    "icon.svg",
+    "vendor/**/*.py",
+    "vendor/**/*.json",
+    "vendor/freehand/prompt.md",
+    "vendor/LICENSE",
+    "vendor/THIRD_PARTY_NOTICES.md",
+    "upstream.lock.json",
+    "requirements-anthropic.txt",
+    "LICENSE",
+    "NOTICE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "python -I -B scripts/build.py",
+    "bundle": "npm run build && npm pack --pack-destination dist",
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "ws": "8.23.3"
+  }
+}

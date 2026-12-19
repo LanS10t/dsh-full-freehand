@@ -1,0 +1,25 @@
+- insert:
+    - id: dsh-full-freehand
+      name: dsh-full-freehand
+      config:
+        mode: interactive
+        projectInstructions: false
+        options: {}
+    - id: preset-dsh-full-freehand
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dsh-full-freehand
+        name: dsh-full-freehand
+        description: 仅 Bash。续接或分叉会将历史发至所选模型；不携带历史请新建。Windows 受限时只读也可能逐条申请完整访问。帮助：/dsh-full-freehand
+        order: 71
+        plugins:
+          - id: dsh-full-freehand-shell
+            name: cordis:group
+            group: true
+            isolate:
+              shell: true
+            config:
+              - id: dsh-full-freehand-executor
+                name: '@deepseek-ai/dsh-bash-sandbox'
+              - id: dsh-full-freehand-tool
+                name: dsh-full-freehand/tool

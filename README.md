@@ -1,20 +1,6 @@
 # dsh-full-freehand
 
-长对话里经常拖着一大堆没用的旧命令输出，不删白费 token，重开又要重讲背景。
-
-`dsh-full-freehand` 把 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 接进了 DeepSeek Harness（**非微软或 DeepSeek 官方发行，也不是同名社区预设**）。在可写工作区里，它每轮把即将发给模型的对话存成一份 `transcript.json`，你可以把没用的旧记录删掉、留住关键结论再继续问；命令执行仍按 DSH 的审批规则走。
-
-## 举个例子
-
-假设你在新会话里查目录，上一轮排查吐出了几百行旧日志，真正有用的只有两行报错。
-
-**你能直接删掉无关日志、留着这两行报错再继续提问吗？可以。**
-
-1. 在会话里发 `/dsh-full-freehand`（不调模型，不花 token），拿到这份对话文件的位置，同时看看当前调用次数和上下文大小。
-2. **由你手动编辑**：回合之间先备份该 `transcript.json`，用编辑器删减或缩短 `items` 里无关的旧日志，保留那两行报错（工具调用和它的结果要成对保留），保存即可。模型自己也可以通过 `bash` 改它，但不会自动替你清理。
-3. 你再发下一句，FreeHand 会读取改后的文件并按新内容发给模型；改坏了格式或服务拒绝接收时，它会回退并报错。
-
-只读模式下不会在工作区生成这份可编辑副本。编辑它只影响接下来的请求，不会删掉 DSH 的审计记录、撤回已经发出的内容，也不会恢复磁盘文件。
+本项目是 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 的 DeepSeek Harness（DSH）原生插件版，并非微软或 DeepSeek 官方发行，也不是同名社区预设。它直接接入固定版本的上游 Python 运行时，将其会话、模型流与工作区文件挂到 DSH 宿主上，所有 `bash` 命令都交回 DSH 按当前沙箱策略执行；Windows 受限沙箱阻止 Git Bash 启动时，每条命令会先经 DSH 审批请求「仅本次完整访问」，拒绝或无审批人则不执行。
 
 ## 上手只需三步
 
@@ -58,7 +44,7 @@ $pkg = (Resolve-Path .\dsh-full-freehand-0.1.7.tgz).Path
 - **历史会带过去**：续接旧会话或从回答分支时，当前所选模型可能收到旧文字、图片和工具结果；切换供应商、模式或 profile 不是清空历史。要隔离请新建会话；跨信任域请另开终端设独立 `DSH_HOME`、换工作区并单独安装。
 - **Windows 权限弹窗**：受限沙箱阻止 Git Bash 启动时（插件先用 `printf dsh-bash-ready` 检测），连只读命令也会逐条询问「仅本次完整访问」。批准后该命令**不受工作区沙箱限制**（即使会话显示「仅可查看」），拒绝或无审批人则不执行；想禁止放权可设 `windowsAccess: restricted`（见下）。
 - **停止不是撤回**：待审批点「拒绝」，运行中点「停止生成」。停止或报错不撤回已发文字、不回滚文件改动，也不自动重跑中断命令。旧版 `/rewind` 已在 DSH `0.3.0-rc.3` 移除入口，恢复文件请用 Git 或备份。
-- **本地留痕**：DSH 保留审计记录；插件在 `DSH_HOME/dsh-full-freehand/` 保存 `sessions/`、`revisions/`、`trace/`，并在可写工作区 `.dsh-full-freehand/<会话散列>/` 保存 `transcript.json` 和命令日志（首次获批前就可能创建，仅带 `*` 的 `.gitignore`，不是访问控制）。不要共享、提交或上传这些目录，停止或卸载不会删除它们。
+- **本地留痕**：DSH 保留审计记录；插件在 `DSH_HOME/dsh-full-freehand/` 保存 `sessions/`、`revisions/`、`trace/`，并在可写工作区 `.dsh-full-freehand/<会话散列>/` 保存 `transcript.json` 和命令日志（首次获批前就可能创建，仅带 `*` 的 `.gitignore`，不是访问控制；只读模式不写该副本）。不要共享、提交或上传这些目录，停止或卸载不会删除它们。
 
 ## 更多内容
 

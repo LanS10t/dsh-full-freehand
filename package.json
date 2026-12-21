@@ -2,7 +2,7 @@
   "name": "dsh-full-freehand",
   "version": "0.1.7",
   "description": "Microsoft FreeHand 智能体：原始模型循环、可编辑上下文与 DSH 权限管线",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "repository": {
     "type": "git",
@@ -42,6 +42,7 @@
     "upstream.lock.json",
     "requirements-anthropic.txt",
     "LICENSE",
+    "LICENSE-MIT-legacy",
     "NOTICE",
     "README.md"
   ],

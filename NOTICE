@@ -1,8 +1,16 @@
 dsh-full-freehand
 
-The adapter and its accompanying original materials are licensed under the
-MIT License (see LICENSE). This is an independent plugin, not an official
-Microsoft or DeepSeek distribution. DeepSeek Harness is not bundled.
+This is an independent plugin, not an official Microsoft or DeepSeek
+distribution. DeepSeek Harness is not bundled.
+
+The MIT + NO CLAUDE License (MITNC-1.0, see LICENSE) applies only to
+LanS10t's original contributions to the adapter and accompanying materials.
+It does not apply to vendor/, the generated src/bash.json or any other
+third-party material. Those works retain their respective licenses.
+
+Existing MIT grants for previously distributed material remain in effect.
+LICENSE-MIT-legacy preserves the original notice and terms; it does not
+extend MIT terms to new contributions licensed under MITNC-1.0.
 
 Microsoft FreeHand (freehand-ai 0.1.5)
 Copyright (c) Microsoft Corporation.

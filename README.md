@@ -141,4 +141,6 @@ npm test
 
 - [Microsoft FreeHand v0.1.5](https://github.com/microsoft/FreeHand/tree/50ffa8842478ff61982d1b2b543fe8486412566c)（[PyPI `freehand-ai 0.1.5`](https://pypi.org/project/freehand-ai/0.1.5/)），实际固定于核定时较新的 [main `3a712af`](https://github.com/microsoft/FreeHand/tree/3a712af82a5a0f3f7097563b7dceae0489e2ed9e)，见 [upstream.lock.json](upstream.lock.json)。
 - [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)：使用宿主服务，未打包宿主。
-- 自有代码采用 [MIT](LICENSE)；微软子集、生成的工具声明及第三方声明见 [NOTICE](NOTICE)、[vendor/LICENSE](vendor/LICENSE) 和 [vendor/THIRD_PARTY_NOTICES.md](vendor/THIRD_PARTY_NOTICES.md)。
+- **自有部分**：仅 LanS10t 原创的适配代码及配套材料采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)（`LicenseRef-MITNC-1.0`）。这是源码可用许可，不是普通 MIT，也不是 OSI 认可的开源许可。对 Anthropic 等特定主体的授权排除及独立用户选择工具的条件见许可第 2 条。
+- **第三方部分**：`vendor/`、由上游生成的 `src/bash.json` 和其他第三方材料仍按各自原许可授权，不适用 MITNC。微软 MIT 全文和第三方声明见 [vendor/LICENSE](vendor/LICENSE)、[vendor/THIRD_PARTY_NOTICES.md](vendor/THIRD_PARTY_NOTICES.md) 和 [NOTICE](NOTICE)。
+- **既有授权**：此前按 MIT 分发的内容仍可依原授权使用。[原 MIT 全文](LICENSE-MIT-legacy) 随包保留，不代表新增的 MITNC 内容也可按 MIT 使用。

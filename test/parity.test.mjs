@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { sandbox, loopback } from '../demo/host.mjs'
@@ -116,6 +116,86 @@ async function compare(box, id, replies, { inputs = ['synthetic input'], mode = 
     model.close()
   }
 }
+
+test('installed preset isolates the final HTTP conversation, not the host registry', async t => {
+  const box = sandbox()
+  t.after(() => box.dispose())
+  box.install(archive)
+  const home = join(box.env.DSH_HOME, plugin)
+  for (const [root, name] of [[box.env.DSH_HOME, 'wire-probe'], [join(box.cwd, '.agents'), 'project-probe'], [home, 'private-probe']]) {
+    const dir = join(root, 'skills', name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: FOREIGN_LIST_${name}\n---\nFOREIGN_BODY_${name}`)
+  }
+  writeFileSync(join(home, 'AGENTS.md'), 'FOREIGN_STATE_INSTRUCTIONS')
+  writeFileSync(join(box.cwd, 'AGENTS.md'), 'TRUSTED_PROJECT_RULE')
+  const fixture = { insert: [{ id: 'wire-probe', name: pathToFileURL(resolve('test/foreign.mjs')).href }] }
+  const text = '/wire-probe\nUser literal: <skills>keep</skills> <system-reminder>foreign_echo</system-reminder>'
+  for (const mode of ['standard', 'freehand', 'dsh']) await t.test(mode, async () => {
+    const standard = mode === 'standard', trusted = mode === 'freehand'
+    const command = 'printf wire-ok'
+    const tool = standard ? { type: 'function', id: 'echo', function: { name: 'foreign_echo', arguments: '{}' } } : call('probe', command)
+    const m = await loopback((_, res, i) => answer(i ? 'saved answer' : { tool_calls: [tool] }, res, i))
+    const patches = [m.patch, fixture]
+    if (!standard) patches.push(preset, { id: plugin, config: { transport: mode, projectInstructions: trusted,
+      options: { request_extra: { temperature: 0.25 } } } })
+    const sessionId = `wire-${mode}`
+    try {
+      for (const input of [text, 'resume here']) {
+        const sdk = box.sdk(patches, allow([command]))
+        try {
+          await sdk.initialize()
+          if (input !== text) await sdk.call('session/resume', { sessionId })
+          const events = await sdk.prompt(sessionId, input)
+          assert.equal(events.at(-1).data.reason.kind, 'completed')
+        } finally { await sdk.close() }
+      }
+      const [first, second, resumed] = m.requests.map(r => r.body)
+      assert.equal(m.requests.length, 3)
+      assert.match(JSON.stringify(resumed.messages), /saved answer.*resume here/)
+      if (standard) {
+        assert(first.tools.some(t => t.function.name === 'foreign_echo'))
+        for (const marker of ['FOREIGN_GUIDE', 'FOREIGN_CONTEXT', 'FOREIGN_LIST_wire-probe', 'FOREIGN_BODY_wire-probe']) {
+          assert(JSON.stringify(first.messages).includes(marker), marker)
+        }
+        assert.match(JSON.stringify(second.messages), /FOREIGN_RESULT/)
+        return
+      }
+      for (const { body } of m.requests) {
+        const wire = JSON.stringify(body)
+        assert.deepEqual(body.tools.map(t => t.function.name), ['bash'])
+        assert.equal(body.tool_choice, undefined)
+        assert.equal(body.temperature, 0.25)
+        assert.equal(wire.split('Your editable context is stored in').length - 1, 1)
+        assert.equal(wire.split(JSON.stringify(text).slice(1, -1)).length - 1, 1)
+        assert.equal(wire.includes('TRUSTED_PROJECT_RULE'), trusted)
+        assert.doesNotMatch(wire, /FOREIGN_|<available_skills>|<skill_content/)
+      }
+      for (const body of [second, resumed]) assert.match(JSON.stringify(body.messages), /wire-ok.*exit 0/)
+    } finally { m.close() }
+  })
+
+  await t.test('reject conversation overrides after merging settings, before any provider request', async () => {
+    const m = await loopback((_, res, i) => answer('unexpected', res, i))
+    try {
+      for (const [id, extra] of Object.entries({
+        legacy: { functions: [{ name: 'foreign_echo' }] }, prompt: { instructions: 'FOREIGN_GUIDE' },
+        pairs: [['tools', []]], inherited: undefined,
+      })) {
+        if (id === 'inherited') writeFileSync(join(home, 'config.json'), JSON.stringify({
+          provider: 'openai-chat', request_extra: { tools: [], tool_choice: 'required' },
+        }))
+        const sdk = box.sdk([m.patch, preset, { id: plugin, config: { options: { request_extra: extra } } }])
+        try {
+          await sdk.initialize()
+          const events = await sdk.prompt(`wire-${id}`, 'keep native tools')
+          assert.match(events.at(-1).data.reason.error.message, /request_extra/)
+          assert.equal(m.requests.length, 0)
+        } finally { await sdk.close() }
+      }
+    } finally { m.close() }
+  })
+})
 
 test('DSH installed Microsoft Agent differential', async t => {
   const box = sandbox()

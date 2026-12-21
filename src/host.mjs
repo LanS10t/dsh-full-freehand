@@ -42,9 +42,6 @@ function modelRoute(ctx, config, request) {
   if (url.username || url.password || url.search || url.hash || !(url.protocol === 'https:' || local && url.protocol === 'http:')) {
     throw Error(`${name}: 模型地址需要 HTTPS 或本地回环地址，不允许 URL 凭据`)
   }
-  if (config.options?.request_extra && Object.keys(config.options.request_extra).some(key => ['tools', 'tool_choice', 'messages', 'input', 'model'].includes(key))) {
-    throw Error(`${name}: request_extra 不可覆盖模型、工具或历史`)
-  }
   const settings = {
     ...model?.contextWindow && { context_window: model.contextWindow },
     ...config.options,

@@ -8,7 +8,7 @@
 
 ### 1. 克隆并打包（PowerShell）
 
-当前仓库没有预编译 Release，先本地打包。打包会校验固定的微软源码，并在 `dist/` 生成 `dsh-full-freehand-0.1.7.tgz`，请留好固定路径供 profile 解析。
+当前仓库没有预编译 Release，先本地打包。打包会校验固定的微软源码，并在 `dist/` 生成 `dsh-full-freehand-0.1.8.tgz`，请留好固定路径供 profile 解析。
 
 ```powershell
 git clone https://github.com/LanS10t/dsh-full-freehand.git
@@ -23,7 +23,7 @@ Set-Location dist
 ```powershell
 $env:DSH_DESKTOP_DIR = (Resolve-Path (Read-Host '输入包含 DeepSeek Harness.exe 的目录')).Path
 $dsh = Join-Path $env:DSH_DESKTOP_DIR 'resources\runtime\cli\bin\dsh.cmd'
-$pkg = (Resolve-Path .\dsh-full-freehand-0.1.7.tgz).Path
+$pkg = (Resolve-Path .\dsh-full-freehand-0.1.8.tgz).Path
 & $dsh plugin --profile web add $pkg --offline --ignore-scripts
 & $dsh web --dump-config | Select-String 'preset-dsh-full-freehand'
 & $dsh web
@@ -38,6 +38,8 @@ $pkg = (Resolve-Path .\dsh-full-freehand-0.1.7.tgz).Path
 `请只读统计当前目录顶层各扩展名的文件数量，用表格汇总，不修改项目文件。`
 
 完成后发 `/dsh-full-freehand` 查看调用次数、上下文大小与文件位置。DSH 界面显示的上下文事件与 FreeHand 实际请求不完全一致；DSH 另外发的自动标题请求不计入其中，命令成败以终端退出码为准。
+
+**发给模型的内容**：主对话只声明微软原版 `bash`，使用原版提示、环境块和逐轮用量说明；自动摘要不声明工具。DSH 的工具目录、MCP、技能列表和正文、插件指南不会自动附加。用户原文、已存历史（含旧版已写入的文字）和实际工具结果不按关键词删改。宿主适配器会给输入图片加预览元数据；若需要原版图片消息格式，使用下方的 `freehand` 直连。
 
 ## 风险与限制
 
@@ -55,7 +57,7 @@ $pkg = (Resolve-Path .\dsh-full-freehand-0.1.7.tgz).Path
 
 ```powershell
 $env:DSH_DESKTOP_DIR = (Resolve-Path (Read-Host '输入包含 DeepSeek Harness.exe 的目录')).Path
-$pkg = (Resolve-Path .\dsh-full-freehand-0.1.7.tgz).Path
+$pkg = (Resolve-Path .\dsh-full-freehand-0.1.8.tgz).Path
 $demo = Join-Path ([IO.Path]::GetTempPath()) ('freehand-demo-' + [guid]::NewGuid())
 New-Item -ItemType Directory $demo | Out-Null
 tar -xf $pkg -C $demo
@@ -67,7 +69,7 @@ node "$demo\package\demo\start.mjs" $pkg
 **macOS / Linux**（命令写法，未在这些系统实跑）：
 
 ```sh
-dsh plugin --profile web add "$PWD/dsh-full-freehand-0.1.7.tgz" --offline --ignore-scripts
+dsh plugin --profile web add "$PWD/dsh-full-freehand-0.1.8.tgz" --offline --ignore-scripts
 dsh web
 ```
 
@@ -101,8 +103,9 @@ uv pip install --python .\.venv\Scripts\python.exe -r .\requirements-anthropic.t
 
 - `windowsAccess: restricted`：受限 Bash 无法启动时直接报错，不申请放权也不转调其他工具。只看文件可改用「标准模式」+「仅可查看」。
 - `mode`：`interactive`（默认，不限轮数）、`web`（加网页本地图片展示说明）、`headless`（短提示与单次预算，仍走 DSH 会话）。
-- `projectInstructions`：默认 `false`，仅在可信目录开启，才会读取 `AGENTS.md`/`CLAUDE.md` 与项目技能。`gitBashDir` 可手动指定 Windows Git `bin` 绝对目录。
+- `projectInstructions`：默认 `false`。仅在可信目录开启，才会读取项目的 `AGENTS.md`/`CLAUDE.md`；不扫描项目技能，也不从插件状态目录加载个人指令或技能。`gitBashDir` 可手动指定 Windows Git `bin` 绝对目录。
 - `options`：透传给上游 `session.new_config`（如 `max_turns`、`max_cost_usd`、`pricing_per_token`、`compaction`、`bash_timeout_s`、`tool_output_max_chars`）。费用上限不是服务端硬限额；自动摘要默认关，但窗口快满时上游仍可能请求一次兜底摘要。
+- `request_extra`：须为 JSON 对象。不能借它替换模型、提示、历史或工具（包括旧式 `functions`/`function_call`）；发现冲突时会在发送主请求前报错，请移除对应字段。直连 Chat 仍可传 `temperature` 等推理参数。
 - `transport`：`auto`（默认）、`dsh`（强制走宿主适配器，适合组织代理与专属鉴权，`request_extra` 仅收数值 `temperature`）、`freehand`（直连 `openai-completions`/`openai-responses`/`anthropic-messages`，需 HTTPS 或本地回环且无自定义头）。`config.routes` 可配受信的 `{api, baseURL, apiKeyEnv}`。
 - **在途插话**：仅微软 Responses WebSocket 在交互模式支持（默认仅 OpenAI 官方 GPT-6+，兼容服务可设 `options.mid_turn_steering: true` 或 `"on"`）。撤回只限仍在队列中的消息；发出后停止不撤销传输，硬退出不保证恢复。
 - **分支与旧历史**：Web 中悬停已完成助手回答可「在新对话中分支」，新分支不继承后续消息但共用工作区文件。换供应商继续旧会话时插件仅尝试写宿主警告，不能靠它拦住发送。SDK 用 `sdk-preset`（设 `agent-preset-registry` 的 `config.default: dsh-full-freehand`，重启后 `session/resume` 传原 `sessionId`），普通 `session/prompt` 是下一轮排队。

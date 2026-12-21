@@ -13,6 +13,14 @@ from freehand import session
 from freehand.runtime import agent, imagefiles, providers
 
 
+# Chat merges request_extra into the finished HTTP body. Only the runtime may
+# supply the conversation and callable surface, including legacy function fields.
+RESERVED_FIELDS = {
+    'model', 'messages', 'input', 'prompt', 'system', 'developer', 'instructions', 'conversation',
+    'previous_response_id', 'tools', 'tool_choice', 'functions', 'function_call', 'tool_resources',
+    'mcp_servers', 'skills', 'plugins', 'web_search_options',
+}
+
 # A separate stdin reader can interrupt a blocked model request or a pending tool.
 messages = queue.Queue()
 
@@ -247,6 +255,11 @@ def drive(req, runtime):
     cwd = Path(req['cwd'])
     # Isolate Home even on Windows, where upstream's POSIX permission check uses os.getuid().
     session.auth.home = lambda: root.parent.parent
+    # This per-turn process owns a DSH state directory, not a personal FreeHand
+    # profile. Keep upstream context formatting and opt-in project rules, but
+    # never discover instructions in state or scan skill roots (including forks).
+    session.user_file = lambda: None
+    session.skill_dirs = lambda cwd, project=True: []
     # No subprocess (including git rev-parse) may inherit the bridge's protocol pipe.
     session.git_root = lambda path: next((p for p in (path, *path.parents) if (p / '.git').exists()), None)
     runtime.visible = req['visible']
@@ -254,6 +267,11 @@ def drive(req, runtime):
     runtime.log_to_stderr = False
     interactive = req['mode'] != 'headless'
     cfg = session.new_config(cwd, interactive=interactive, overrides=req['config'])
+    # Check the resolved value: settings and per-model defaults are merged in
+    # Python, and dict.update also accepts arrays of key/value pairs.
+    extra = cfg.get('request_extra')
+    if extra is not None and (not isinstance(extra, dict) or not RESERVED_FIELDS.isdisjoint(extra)):
+        raise ValueError('request_extra 必须是 JSON 对象，不能覆盖模型、提示、工具或对话历史。')
     agent._compaction.validate(cfg.get('compaction'))
     prompt = session.PROMPT.read_text(encoding='utf-8')
     if req['mode'] == 'web':

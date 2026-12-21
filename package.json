@@ -1,6 +1,6 @@
 {
   "name": "dsh-full-freehand",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Microsoft FreeHand 智能体：原始模型循环、可编辑上下文与 DSH 权限管线",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,

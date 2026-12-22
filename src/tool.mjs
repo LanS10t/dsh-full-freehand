@@ -1,14 +1,12 @@
-import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { homedir, userInfo } from 'node:os'
+import { userInfo } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { existsSync } from 'node:fs'
 import schema from './bash.json' with { type: 'json' }
-import { turns } from './host.mjs'
+import { commands, sessions } from './settings.mjs'
 import { loginShell } from './windows.mjs'
 
 export const name = 'dsh-full-freehand-tool'
-export const inject = ['tools', 'shell', 'shellEnv', 'sandboxPolicy', 'workingDirectory', 'subprocess']
+export const inject = ['tools', 'shell', 'shellEnv', 'sandboxPolicy', 'workingDirectory', 'subprocess', 'llm']
 
 function windowsPath(configured) {
   const path = process.env.PATH || ''
@@ -60,42 +58,18 @@ async function restrictedBashFailure(ctx, state, policy, cwd, env, signal) {
 }
 
 export function apply(ctx) {
-  ctx.inject(['commands'], child => {
-    child.commands.register({
-      definitionId: 'dsh-full-freehand/status', name: 'dsh-full-freehand',
-      description: '查看 FreeHand 会话用量、上下文与权限说明（不调用模型）',
-      async handler({ agent, rawInput }) {
-        if (rawInput.trim()) return { kind: 'error', text: '请直接输入 /dsh-full-freehand，无需参数。' }
-        const id = createHash('sha256').update(agent.session.id).digest('hex')
-        const root = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'dsh-full-freehand', 'sessions', id)
-        const policy = child.sandboxPolicy.resolve({ session: agent.session })
-        let meter = '还没有完成的调用。可试试：统计当前目录各扩展名的文件数，不修改文件。'
-        try {
-          const m = JSON.parse(await readFile(join(root, '.state', 'meta.json'), 'utf8'))
-          meter = `模型调用 ${m.model_calls} 次 · 上下文 ${m.last_context_tokens.toLocaleString()} tokens · 已执行 Bash ${m.bash_calls} 次`
-        } catch (error) {
-          if (error.code !== 'ENOENT') return { kind: 'error', text: '会话状态暂不可读，请稍后重试。' }
-        }
-        const mode = policy.mode === 'read-only' ? '只读模式不写入上下文副本。' : `上下文副本：.dsh-full-freehand/${id}/transcript.json`
-        const tip = process.platform === 'win32' && policy.mode !== 'danger-full-access'
-          ? '若 Windows 限制令牌阻止 Git Bash 启动，连只读命令也会逐条询问本次完整访问。' : ''
-        return { kind: 'success', text: [meter, `权限：${policy.mode}。调用数不含 DSH 自动标题。`, tip,
-          '续接或分叉会把历史和可能的工具结果发给当前模型。换供应商需隔离请新建。',
-          '待审批可拒绝；运行中可停止，不撤回已发消息。', mode].filter(Boolean).join('\n\n') }
-      },
-    })
-  })
+  commands(ctx)
   // Mark unsuccessful process exits without changing the original tool text.
   ctx.on('tools/execute', async (exec, next) => {
     const result = await next()
-    const state = turns.get(exec.agent)
+    const state = sessions.get(exec.agent)?.turn
     if (result.isError || exec.name !== 'bash' || state?.callId !== exec.callId || !state.stats) return result
     const { exit_code, killed } = state.stats
     if (!killed && exit_code === 0) return result
     const message = killed ? 'Bash 命令超时' : `Bash 退出码：${exit_code ?? '未知'}`
     return { isError: true, error: { message }, content: result.content }
   })
-  ctx.tools.register({
+  const bash = {
     ...schema, description: schema.description.replace('{account}', userInfo().username), host: 'bound',
     output: { schema: { type: 'string' }, render: (_, text) => [{ type: 'text', text }] },
     presentCall: args => ({ card: 'terminal', title: args.command, description: args.description || '运行 Bash 命令' }),
@@ -107,7 +81,7 @@ export function apply(ctx) {
         : { card: 'terminal', output: text }
     },
     async execute(args, exec) {
-      const state = turns.get(exec.agent)
+      const state = sessions.get(exec.agent)?.turn
       if (!state || state.callId !== exec.callId || exec.host || args.command !== state.call?.args.command) {
         throw Error('dsh-full-freehand: unbound or changed command')
       }
@@ -163,5 +137,12 @@ export function apply(ctx) {
         chars: Array.from(text).length, output: saved ? logfile : null }
       return (shown.trim() ? shown.replace(/\n+$/, '') + '\n' : '') + tail
     },
+  }
+  ctx.tools.register(bash)
+  let root
+  ctx.tools.setRoot({
+    include(source) { root = source; return () => { root = undefined } },
+    get(name, agent) { return name === 'bash' && root.get(name, agent) === bash ? bash : undefined },
+    getAll(agent) { return root.get('bash', agent) === bash ? [bash] : [] },
   })
 }

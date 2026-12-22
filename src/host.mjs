@@ -1,54 +1,50 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir } from 'node:fs/promises'
-import { homedir, userInfo } from 'node:os'
-import { join, resolve } from 'node:path'
+import { userInfo } from 'node:os'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { Projection } from './projection.mjs'
 import { checkpoint, historySeed } from './history.mjs'
 import { adapterReply } from './adapter.mjs'
+import { toolEngines } from './omp.mjs'
+import { bashPreset, home, initializeSettings, openSettings, sessionRoot, sessions } from './settings.mjs'
 
 export const name = 'dsh-full-freehand'
-export const inject = ['agentPresets', 'agents', 'llm', 'credentials', 'workingDirectory', 'fs', 'sandboxPolicy']
+export const inject = ['agentPresets', 'agents', 'llm', 'tools', 'workingDirectory', 'fs', 'sandboxPolicy', 'sandbox', 'subprocess',
+  'approval', 'attachments', 'userQuestions']
 const driver = fileURLToPath(new URL('./driver.py', import.meta.url))
 const protocols = new Map([['openai-completions', 'openai-chat'], ['openai-responses', 'openai-responses'],
   ['anthropic-messages', 'anthropic']])
 
-function modelRoute(ctx, config, request) {
-  const settingsRows = ctx.get('settings')?.describe({ redactSecrets: true }) ?? []
-  const providers = settingsRows.find(d => d.ns === 'llm-pi-ai')?.value?.providers
-  const route = config.routes?.[request.provider] ?? providers?.[request.provider]
-  const model = route?.models?.find(m => m.id === request.model)
-  const provider = protocols.get(route?.api)
-  const custom = Object.keys(route?.headers ?? {}).length || Object.keys(model?.headers ?? {}).length
-  const transport = config.transport ?? 'auto'
+function modelRoute(ctx, config, request, owner) {
+  const { options, transport = 'auto' } = config
   if (!['auto', 'dsh', 'freehand'].includes(transport)) throw Error(`${name}: transport 须为 auto、dsh 或 freehand`)
-  if (transport === 'dsh' || (transport === 'auto' && (custom || !provider || !route?.baseURL))) {
-    const extra = config.options?.request_extra ?? {}
-    if (Object.keys(extra).some(k => k !== 'temperature') ||
-        ('temperature' in extra && !Number.isFinite(extra.temperature))) {
-      throw Error(`${name}: DSH 适配器的 request_extra 仅支持数值 temperature。其他专属字段请通过宿主配置，或在兼容 Chat 路由上使用微软传输。`)
+  const rows = ctx.get('settings')?.describe({ redactSecrets: true }) ?? []
+  const route = rows.find(d => d.ns === 'llm-pi-ai')?.value?.providers?.[request.provider]
+  const model = route?.models?.find(m => m.id === request.model)
+  const api = model?.api ?? route?.api
+  const context_window = options.context_window ?? owner.info?.context?.contextWindow ?? model?.contextWindow
+  const settings = { ...options, context_window, model: request.model, auth: 'none', api_key_env: null,
+    ...(request.reasoningEffort && { reasoning_effort: request.reasoningEffort }) }
+  if (transport === 'freehand') {
+    const url = route?.baseURL && new URL(route.baseURL)
+    if (!owner.bash || !url || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+        !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
+        !protocols.has(api) || Object.keys(route.headers ?? {}).length || Object.keys(model?.headers ?? {}).length) {
+      throw Error('FreeHand 直连仅用于原版 Bash 的无鉴权本机回环服务。已配置模型请用默认 DSH 适配器。')
     }
-    // No provider credentials, URL or adapter-owned headers cross the Python boundary.
-    const scope = createHash('sha256').update(JSON.stringify([route?.api, route?.baseURL])).digest('hex')
-    return { native: true, scope, temperature: extra.temperature,
-      settings: { ...model?.contextWindow && { context_window: model.contextWindow },
-      ...config.options, provider: 'openai-responses', model: request.model, auth: 'none', api_key_env: null, api_base: '' } }
+    return { settings: { ...settings, provider: protocols.get(api), api_base: url.href.replace(/\/$/, '') } }
   }
-  if (!provider || !route.baseURL || custom) throw Error(`${name}: 当前模型需要 DSH 适配器，请将 transport 改为 auto 或 dsh。`)
-  const url = new URL(route.baseURL)
-  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)
-  if (url.username || url.password || url.search || url.hash || !(url.protocol === 'https:' || local && url.protocol === 'http:')) {
-    throw Error(`${name}: 模型地址需要 HTTPS 或本地回环地址，不允许 URL 凭据`)
+  const extra = options.request_extra ?? {}
+  if (Array.isArray(extra) || typeof extra !== 'object' || Object.keys(extra).some(k => k !== 'temperature') ||
+      ('temperature' in extra && !Number.isFinite(extra.temperature))) {
+    throw Error(`${name}: DSH 适配器的 request_extra 仅支持数值 temperature，不能覆盖模型、提示、工具或历史。`)
   }
-  const settings = {
-    ...model?.contextWindow && { context_window: model.contextWindow },
-    ...config.options,
-    ...request.reasoningEffort && { reasoning_effort: request.reasoningEffort },
-    provider, model: request.model, api_base: url.href.replace(/\/$/, ''), auth: 'api_key', api_key_env: null,
-  }
-  return { settings, ref: route.apiKeyEnv }
+  // Only the DSH adapter may dereference authentication or construct the wire protocol.
+  const scope = createHash('sha256').update(JSON.stringify([api, route?.baseURL])).digest('hex')
+  return { native: true, scope, temperature: extra.temperature,
+    settings: { ...settings, provider: 'openai-responses', api_base: '', max_output_tokens: options.max_output_tokens ?? request.maxTokens } }
 }
 
 async function userInputs(ctx, messages, signal) {
@@ -157,29 +153,34 @@ async function* driveStream(ctx, config, state, request) {
   const { agent, signal } = state
   signal.throwIfAborted()
   const inputs = await userInputs(ctx, state.claimed, signal)
-  if (!request.tools?.some(tool => tool.name === 'bash')) throw Error(`${name}: 宿主未挂载 bash 或策略不允许此工具`)
+  const { owner } = state
   if (!state.worker) {
-    if (!inputs.length && !state.retry) throw Error(`${name}: 没有用户输入`)
-    const { settings, ref, native, scope, temperature } = modelRoute(ctx, config, request)
+    if (!inputs.length && !state.retry && !state.compact) throw Error(`${name}: 没有用户输入`)
+    const { settings, native, scope, temperature } = modelRoute(ctx, config, request, owner)
     const id = createHash('sha256').update(request.sessionId).digest('hex')
-    const home = resolve(process.env.DSH_HOME || join(homedir(), '.dsh'), name)
-    const root = join(home, 'sessions', id)
+    const root = sessionRoot(request.sessionId)
+    const tools = request.tools ?? []
+    if (owner.bash ? tools.length !== 1 || tools[0].name !== 'bash' : !tools.length || tools.some(t => !owner.catalog.entries.has(t.name))) {
+      throw Error('FreeHand：宿主捕获的工具集与当前预设不一致或不可用，未发送请求。')
+    }
     await mkdir(root, { recursive: true, mode: 0o700 })
     Object.assign(state, { home, root, settled: false, scope, temperature })
     const seed = await historySeed(state, request.messages, async message => (await userInputs(ctx, [message], signal))[0])
     const cwd = await ctx.workingDirectory.ensure(agent, signal)
     const view = new Projection(ctx, agent, signal, cwd, id)
     state.view = view
-    state.ref = ref
     signal.throwIfAborted()
     state.worker = startWorker(config.python || (process.platform === 'win32' ? 'python' : 'python3'), home, signal)
     state.worker.send({ root, cwd, visible: view.file, mode: config.mode || 'interactive', user: userInfo().username, httpOnly: httpOnly.has(agent),
-      config: { ...settings, workdir: cwd }, trusted: config.projectInstructions === true, inputs, seed, native, retry: state.retry && !inputs.length })
+      tools: owner.bash ? undefined : tools.map(({ name, description, parameters }) => ({ type: 'function', name, description, parameters })),
+      config: { ...settings, workdir: cwd }, trusted: config.projectInstructions === true, inputs, seed, native,
+      promptSuffix: config.promptSuffix, compact: state.compact, retry: state.retry && !inputs.length })
   } else {
     const result = request.messages.findLast(m => m.role === 'tool' && m.toolCallId === state.callId)
     if (!result) throw Error(`${name}: missing host tool result`)
     const text = result.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
-    state.worker.send({ kind: 'bash', text, stats: state.stats, queued: inputs })
+    const images = result.content.some(b => b.type === 'image') ? (await userInputs(ctx, [result], signal))[0].images : undefined
+    state.worker.send({ kind: owner.bash ? 'bash' : 'tool', text, images, stats: state.stats, queued: inputs })
     state.stats = undefined
   }
   const { worker, view } = state
@@ -206,14 +207,10 @@ async function* driveStream(ctx, config, state, request) {
       httpOnly.add(agent)
       releaseSteers(state)
     } else if (kind === 'steerable') {
-      state.live = true
+      state.live = config.queue !== 'next-turn'
       forwardSteers(state)
     } else if (kind === 'consumed') {
       acceptSteers(state, packet.ids)
-    } else if (kind === 'credential') {
-      const value = state.ref ? (await ctx.credentials.resolve(state.ref))?.value : undefined
-      if (state.ref && !value) throw Error(`${name}: 当前模型没有可用密钥。请在 DSH「设置 → 模型」配置后重试。`)
-      worker.send({ kind, value })
     } else if (kind === 'checkpoint') {
       await checkpoint(state, true)
       worker.send({ kind })
@@ -229,7 +226,7 @@ async function* driveStream(ctx, config, state, request) {
       if (!output) yield { type: 'block-start', index, blockType: 'text' }
       output += text
       yield { type: 'text-delta', index, text }
-    } else if (kind === 'bash' || kind === 'end') {
+    } else if (kind === 'bash' || kind === 'tool' || kind === 'end') {
       releaseSteers(state)
       if (kind === 'end') {
         await worker.stop()
@@ -244,7 +241,7 @@ async function* driveStream(ctx, config, state, request) {
         }
       } else {
         state.callId = packet.callId || randomUUID()
-        call = { type: 'tool-call', id: state.callId, name: 'bash', arguments: JSON.stringify(packet.args) }
+        call = { type: 'tool-call', id: state.callId, name: packet.name ?? 'bash', arguments: JSON.stringify(packet.args) }
         state.call = packet
       }
       break
@@ -263,57 +260,132 @@ async function* driveStream(ctx, config, state, request) {
   yield { type: 'finish', reason: { kind: call ? 'tool-calls' : 'stop' } }
 }
 
-// Only scoped registrations may execute a packet admitted by this turn's driver.
-export const turns = new WeakMap()
-
 export function apply(ctx, config) {
   const active = new Map()
-  const saved = new WeakMap()
-  const probes = new WeakMap()
+  const tools = toolEngines(ctx)
   function release(agent) {
-    const state = turns.get(agent)
+    const owner = sessions.get(agent)
+    const state = owner?.turn
     if (!state) return
-    turns.delete(agent)
+    owner.turn = undefined
     active.delete(agent.session.id)
     return state.worker?.stop()
   }
-  ctx.on('agent/pre-step', async (event, next) => {
-    const { agent, signal, messages } = event
-    if (ctx.agentPresets.composedPreset(agent.ctx) === name) {
-      let state = turns.get(agent)
-      if (!state || state.signal !== signal) {
-        await release(agent)
-        const previous = agent.session.deriveMessages().findLast(m => m.role === 'assistant')?.source?.provider
-          ?? agent.session.requestHeader()?.config?.provider
-        const selected = event.modelSelection
-        if (previous && selected && previous !== selected.provider) {
-          // rc.3's model-selection notice is model-visible. Use a host warning
-          // instead of changing the prompt, inventing a message or asking twice.
-          const destination = String(selected.provider).replace(/[\r\n\x1b]/g, '').slice(0, 120)
-          ctx.logger.warn(`FreeHand：继续旧会话会向 ${destination} 发送历史，可能包含工具结果；如需隔离请新建会话。`)
-        }
-        if (!saved.has(agent)) saved.set(agent, new Set())
-        if (!probes.has(agent)) probes.set(agent, new Map())
-        state = { agent, signal, gitBashDir: config.gitBashDir, sent: new Map(), saved: saved.get(agent),
-          shellProbe: probes.get(agent), restrictedOnly: config.windowsAccess === 'restricted' }
-        turns.set(agent, state)
-        active.set(agent.session.id, state)
-      }
-      state.claimed = messages.filter(message => message.source.kind === 'user')
-      state.retry = messages.some(message => message.source.kind === 'retry')
+  function start(owner, signal) {
+    const state = { owner, agent: owner.agent, signal, gitBashDir: config.gitBashDir, sent: new Map(), saved: owner.saved,
+      shellProbe: owner.probes, restrictedOnly: config.windowsAccess === 'restricted' }
+    owner.turn = state
+    active.set(owner.agent.session.id, state)
+    return state
+  }
+  const mounting = new WeakMap()
+  async function mount(agent, signal = new AbortController().signal) {
+    const preset = ctx.agentPresets.composedPreset(agent.ctx)
+    const previous = sessions.get(agent)
+    if (previous) {
+      if (preset === (previous.bash ? bashPreset : name)) return
+      sessions.delete(agent)
+      if (previous.prefs.override && previous.initial) agent.model.select(previous.initial)
+      await previous.tools?.dispose()
     }
-    return next()
+    if (preset !== name && preset !== bashPreset) return
+    const owner = await openSettings(ctx, config, agent, signal, preset === bashPreset)
+    owner.saved = new Set()
+    owner.probes = new Map()
+    if (!owner.bash) owner.tools = tools(owner)
+    owner.compact = async signal => {
+      if (owner.turn) throw Error('当前会话正在运行，不能同时压缩。')
+      await owner.sync(agent.model.current(), signal)
+      const state = start(owner, signal)
+      Object.assign(state, { compact: true, claimed: [] })
+      try {
+        let text = ''
+        const request = { ...owner.selection, signal, sessionId: agent.session.id,
+          tools: ctx.tools.getAll(agent), messages: agent.session.deriveMessages() }
+        for await (const chunk of stream(ctx, owner.config, state, request)) {
+          if (chunk.type === 'block-end') text += chunk.block.text
+        }
+        await checkpoint(state)
+        return text
+      } finally { await release(agent) }
+    }
+    await initializeSettings(owner, signal)
+  }
+  ctx.on('agent/created', ({ agent, signal }) => mount(agent, signal), { prepend: true })
+  // Desktop rebinds a blank Agent in place; it does not announce agent/created again.
+  ctx.on('agent-preset/selected', id => {
+    const agent = ctx.agents.get(id)
+    if (!agent || agent.status === 'running') return
+    const task = (mounting.get(agent) ?? Promise.resolve()).then(() => mount(agent))
+    mounting.set(agent, task)
+    task.catch(() => ctx.logger.warn('FreeHand：预设初始化失败，请查看设置。'))
   })
-  ctx.on('agent/turn-stopping', async ({ agent }) => checkpoint(turns.get(agent)))
-  ctx.on('agent/inbox/inserted', ({ agent }) => forwardSteers(turns.get(agent)))
+  ctx.on('agent/pre-step', async (event, next) => {
+    const { agent, signal, messages, modelSelection } = event
+    if (mounting.has(agent)) await mounting.get(agent)
+    const owner = sessions.get(agent)
+    const preset = ctx.agentPresets.composedPreset(agent.ctx)
+    const recorded = ctx.agentPresets.presetForSession(agent.session)
+    if (!owner && ![name, bashPreset].includes(recorded) && ![name, bashPreset].includes(preset)) return next()
+    if (!owner || preset !== (owner.bash ? bashPreset : name) || recorded && recorded !== preset) {
+      throw Error('FreeHand：会话记录与当前预设不匹配，请用原预设恢复或新建会话。')
+    }
+    if (owner.busy) throw Error('FreeHand：设置或摘要操作尚未完成。')
+    let state = owner.turn
+    if (!state || state.signal !== signal) {
+      await release(agent)
+      await owner.sync(modelSelection, signal)
+      const previous = agent.session.deriveMessages().findLast(m => m.role === 'assistant')?.source?.provider
+        ?? agent.session.requestHeader()?.config?.provider
+      if (previous && previous !== modelSelection.provider) ctx.logger.warn('FreeHand：继续旧会话将向新供应商发送历史，包含工具结果；如需隔离请新建会话。')
+      state = start(owner, signal)
+      state.route = modelSelection
+    } else if (state.route.provider !== modelSelection.provider || state.route.model !== modelSelection.model ||
+        state.route.reasoningEffort !== modelSelection.reasoningEffort) {
+      throw Error('FreeHand：工具执行期间模型已切换，请确认操作结果后继续。')
+    }
+    state.retry = messages.some(message => message.source.kind === 'retry')
+    // Preserve all host admission checks. Only admitted user text, not the host
+    // runtime context, is projected into the private FreeHand conversation.
+    const decision = await next()
+    if (decision.kind === 'enter') {
+      state.claimed = decision.messages.filter(m => m.source.kind === 'user')
+      if (state.worker && owner.config.queue === 'next-turn' && state.claimed.length) {
+        agent.inbox.splice('next-turn', 0, 0, state.claimed)
+        state.claimed = []
+        return { ...decision, messages: decision.messages.filter(m => m.source.kind !== 'user') }
+      }
+    }
+    return decision
+  }, { prepend: true })
+  ctx.on('agent/request', async ({ agent }, next) => {
+    const request = await next()
+    const options = sessions.get(agent)?.config?.options
+    if (!options) return request
+    const { maxTokens, temperature, ...route } = request
+    return { ...route, ...(agent.options.maxTokens && { maxTokens: agent.options.maxTokens }),
+      ...(options.max_output_tokens && { maxTokens: options.max_output_tokens }),
+      ...(options.request_extra?.temperature !== undefined && { temperature: options.request_extra.temperature }) }
+  })
+  ctx.on('agent/turn-stopping', async ({ agent }) => checkpoint(sessions.get(agent)?.turn))
+  ctx.on('agent/inbox/inserted', ({ agent }) => {
+    const owner = sessions.get(agent)
+    if (owner?.config?.queue !== 'next-turn') forwardSteers(owner?.turn)
+  })
   ctx.on('llm/stream', (request, next) => {
     const state = active.get(request.sessionId)
-    if (!state || request.purpose || request === state.dispatch) return next()
-    if (state.dispatch) throw Error(`${name}: 适配器嵌套请求与已发出的调用不匹配。`)
-    if (request.signal !== state.signal) throw Error(`${name}: unexpected session stream`)
-    return stream(ctx, config, state, request)
-  })
+    if (request.purpose === 'compaction' && sessions.has(ctx.agents.get(request.sessionId))) {
+      throw Error('FreeHand：请用 /fh-compact 压缩上下文，不混用 DSH 摘要。')
+    }
+    if (!state || request.purpose || request === state.dispatch || state.owner.children?.has(request)) return next()
+    if (state.dispatch || request.signal !== state.signal) throw Error(`${name}: 会话请求与当前调用不匹配。`)
+    return stream(ctx, state.owner.config, state, request)
+  }, { prepend: true })
   ctx.on('agent/status', ({ agent, status }) => { if (status === 'idle') void release(agent) })
-  ctx.on('agent/disposed', ({ agent }) => { void release(agent) })
+  ctx.on('agent/disposed', ({ agent }) => {
+    void release(agent)
+    void sessions.get(agent)?.tools?.dispose()
+    sessions.delete(agent)
+  })
   ctx.on('dispose', () => Promise.all([...active.values()].map(({ agent }) => release(agent))))
 }

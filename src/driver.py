@@ -94,15 +94,25 @@ class HostAgent(agent.Agent):
         return reply
 
     def credentials(self, force_refresh=False):
-        if self.native_adapter:
-            return None, 'dsh'
-        if threading.current_thread() is not threading.main_thread():
-            # The upstream keepalive thread uses this turn's last resolved credential while
-            # DSH is inside tools.execute and cannot service a concurrent credential request.
-            return self._last_credential
-        value = self.exchange('credential').get('value')
-        self._last_credential = (value, 'api_key') if value else (None, 'none')
-        return self._last_credential
+        # DSH owns all provider authorization. Direct transport is limited to
+        # explicitly selected, credential-free loopback endpoints.
+        return None, 'dsh' if self.native_adapter else 'none'
+
+    @property
+    def tools(self):
+        return super().tools if self.host_tools is None else self.host_tools
+
+    def tool_host(self, name, args, call_id):
+        if not any(spec['name'] == name for spec in self.host_tools):
+            return f'unknown tool {name}'
+        response = self.exchange('tool', name=name, args=args, callId=call_id)
+        self.tool_cut = True
+        self.journal('tool_result', tool=name, chars=len(response['text']))
+        for item in response.get('queued', []):
+            self.queue_message(item['text'], item['images'])
+        if response.get('images'):
+            return [{'type': 'input_text', 'text': response['text']}, *response['images']]
+        return response['text']
 
     def fallback_http(self, detail):
         super().fallback_http(detail)
@@ -246,7 +256,7 @@ class AdapterResponses(providers.Responses):
         if failure := packet.get('failure'):
             code = failure.get('code')
             status = failure.get('status') or {'CONTEXT_LENGTH': 400, 'RATE_LIMIT': 429}.get(code, 400)
-            raise agent.ModelError(status, json.dumps({'error': failure}))
+            raise providers.HTTPStatusError(status, json.dumps({'error': failure}))
         return packet['response']
 
 
@@ -262,6 +272,10 @@ def drive(req, runtime):
     session.skill_dirs = lambda cwd, project=True: []
     # No subprocess (including git rev-parse) may inherit the bridge's protocol pipe.
     session.git_root = lambda path: next((p for p in (path, *path.parents) if (p / '.git').exists()), None)
+    runtime.host_tools = req.get('tools')
+    if runtime.host_tools is not None:
+        environment = session.environment
+        session.environment = lambda cwd: re.sub(r'^shell: .*$', 'shell: OMP bash', environment(cwd), flags=re.M)
     runtime.visible = req['visible']
     runtime.user = req['user']
     runtime.log_to_stderr = False
@@ -274,10 +288,15 @@ def drive(req, runtime):
         raise ValueError('request_extra 必须是 JSON 对象，不能覆盖模型、提示、工具或对话历史。')
     agent._compaction.validate(cfg.get('compaction'))
     prompt = session.PROMPT.read_text(encoding='utf-8')
+    if runtime.host_tools is not None:
+        names = ', '.join(tool['name'] for tool in runtime.host_tools)
+        prompt = prompt.replace('Tool: bash.', f'Tools: {names}. Follow their declared argument schemas.')
     if req['mode'] == 'web':
         prompt += session.DISPLAY_NOTE
     if interactive:
         prompt += session.INTERACTIVE_NOTE
+    if req.get('promptSuffix'):
+        prompt += '\n' + req['promptSuffix']
     (root / 'prompt.md').write_text(prompt, encoding='utf-8')
     if req.get('seed'):
         restore_seed(runtime, req['seed'], cfg, req)
@@ -303,6 +322,12 @@ def drive(req, runtime):
     runtime._ws_off = req['httpOnly']
     runtime.stream_listener = runtime.relay
     inputs = req['inputs']
+    if req.get('compact'):
+        with runtime._session_lock():
+            runtime.load_transcript_if_edited('between turns')
+            if runtime.compact_context(force=True):
+                return 'done', '已压缩上下文，保留近期消息。'
+            return 'done', '未压缩：没有可安全裁剪的历史，或摘要未能缩短上下文。原文已保留。'
     if req.get('retry'):
         # Web continuation carries no new human text. Never append an empty user item.
         with runtime._session_lock():

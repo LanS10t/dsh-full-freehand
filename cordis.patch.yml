@@ -9,9 +9,19 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: dsh-full-freehand
-        name: dsh-full-freehand
-        description: 仅 Bash。续接或分叉会将历史发至所选模型；不携带历史请新建。Windows 受限时只读也可能逐条申请完整访问。帮助：/dsh-full-freehand
+        name: FreeHand · OMP 原生工具
+        description: 默认跟随当前模型。/fh-import 一键导入，/fh-model 选择，/fh-follow 恢复跟随，/fh-context 压缩，/fh-settings 高级设置。续接会发送历史。
         order: 71
+        plugins:
+          - id: dsh-full-freehand-omp
+            name: dsh-full-freehand/omp
+    - id: preset-dsh-full-freehand-bash
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: dsh-full-freehand-bash
+        name: FreeHand · 原版 Bash
+        description: 仅微软原版 Bash，不加载 OMP 或 DSH 额外工具。Windows 受限时可能逐条申请本次完整访问。帮助：/dsh-full-freehand
+        order: 73
         plugins:
           - id: dsh-full-freehand-shell
             name: cordis:group

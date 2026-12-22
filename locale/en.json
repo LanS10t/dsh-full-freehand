@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "dsh-full-freehand",
-    "description": "Choose dsh-full-freehand in a new session. Resume and fork send history, possibly including tool results, to the selected model. Start fresh for isolation. Requires Python and Bash. Windows may require one-time full access even for reads. Reject or stop; stopping does not retract sent input. See /dsh-full-freehand for usage."
+    "title": "FreeHand · Native OMP tools",
+    "description": "FreeHand follows your DSH model. Use /fh-import, /fh-model, /fh-follow, /fh-context or /fh-settings. Requires Python 3.10+ and Bun 1.4.4+. The original Bash preset is separate. Resume and fork send history to the current model."
   }
 }

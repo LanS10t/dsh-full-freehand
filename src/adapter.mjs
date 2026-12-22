@@ -66,6 +66,54 @@ function usageOf(u) {
     output_tokens_details: { reasoning_tokens: u.reasoningTokens || 0 } }
 }
 
+// OMP subagents and model-backed tools may only use the owning session's
+// resolved DSH route. Never forward SDK provider settings or credentials.
+export async function childReply(ctx, owner, frame, signal) {
+  const { context } = frame
+  const messages = []
+  for (const item of context.messages) {
+    const parts = typeof item.content === 'string' ? [{ type: 'text', text: item.content }] : item.content
+    const blocks = []
+    for (const part of parts) {
+      if (part.type === 'text') blocks.push({ type: 'text', text: part.text })
+      else if (part.type === 'toolCall') blocks.push({ type: 'tool-call', id: part.id, name: part.name, arguments: JSON.stringify(part.arguments) })
+      else if (part.type === 'image') blocks.push({ type: 'image', attachment: await ctx.attachments.saveImage({ mediaType: part.mimeType, data: Buffer.from(part.data, 'base64') }) })
+      else if (part.type !== 'thinking') throw Error('FreeHand：子任务内容类型不受支持。')
+    }
+    if (item.role === 'toolResult') messages.push({ id: randomUUID(), role: 'tool', toolCallId: item.toolCallId,
+      source: { kind: 'tool', callId: item.toolCallId }, content: blocks })
+    else if (item.role === 'assistant') messages.push({ id: randomUUID(), role: 'assistant', content: blocks,
+      source: { kind: 'model', provider: owner.selection.provider, model: owner.selection.model } })
+    else if (item.role === 'user') messages.push({ role: 'user', content: blocks })
+    else throw Error('FreeHand：子任务消息角色不受支持。')
+  }
+  const request = { ...owner.selection, messages, signal, sessionId: owner.agent.id,
+    system: Array.isArray(context.systemPrompt) ? context.systemPrompt.join('\n') : context.systemPrompt,
+    tools: context.tools?.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    ...(frame.limit && { maxTokens: frame.limit }) }
+  owner.children ??= new WeakSet()
+  owner.children.add(request)
+  const result = { content: [] }
+  try {
+    for await (const chunk of ctx.llm.stream(request)) {
+      if (chunk.type === 'block-end') {
+        const block = chunk.block
+        if (block.type === 'text') result.content.push({ type: 'text', text: block.text })
+        else if (block.type === 'tool-call') result.content.push({ type: 'toolCall', id: block.id, name: block.name, arguments: JSON.parse(block.arguments) })
+      } else if (chunk.type === 'usage') {
+        const u = chunk.usage
+        result.usage = { input: u.inputTokens, output: u.outputTokens, cacheRead: u.cacheReadTokens ?? 0,
+          cacheWrite: u.cacheWriteTokens ?? 0, totalTokens: u.inputTokens + u.outputTokens + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0) }
+      } else if (chunk.type === 'finish') {
+        if (chunk.reason.failure) throw Error('DSH 子任务模型请求失败。')
+        result.stopReason = ({ 'tool-calls': 'toolUse', 'max-tokens': 'length', stop: 'stop' })[chunk.reason.kind]
+      }
+    }
+    if (!result.stopReason) throw Error('DSH 子任务模型未正常结束。')
+    return result
+  } finally { owner.children.delete(request) }
+}
+
 // Re-enter the public LLM seam with an explicit FreeHand projection, never the
 // frozen loop request (which contains unrelated persona and runtime context).
 export async function* adapterReply(ctx, state, request, packet) {

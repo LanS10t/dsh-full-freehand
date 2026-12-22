@@ -1,149 +1,148 @@
 # dsh-full-freehand
 
-本项目是 [Microsoft FreeHand](https://github.com/microsoft/FreeHand) 的 DeepSeek Harness（DSH）原生插件版，并非微软或 DeepSeek 官方发行，也不是同名社区预设。它直接接入固定版本的上游 Python 运行时，将其会话、模型流与工作区文件挂到 DSH 宿主上，所有 `bash` 命令都交回 DSH 按当前沙箱策略执行；Windows 受限沙箱阻止 Git Bash 启动时，每条命令会先经 DSH 审批请求「仅本次完整访问」，拒绝或无审批人则不执行。
+**中文** | [English](README.en.md)
 
-## 上手只需三步
+`dsh-full-freehand` 是 [Microsoft FreeHand](https://github.com/microsoft/FreeHand)（固定提交 `3a712af`）的非官方 DeepSeek Harness（DSH）原生插件。它保留 FreeHand 自身的代理循环、可编辑上下文（`transcript.json`）与滚动摘要策略，并接入 DSH 的模型路由、沙箱和权限审批。
 
-**需要准备**：Git、Node.js 22+（含 npm）、Python 3.10+（`python --version` 指向 Python 3）、Bash（Windows 装 Git for Windows，别用 WSL 的同名启动器），以及 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) `>=0.3.0-rc.3 <0.4.0`（已在内置 CLI `0.3.0-rc.3` 的 `web` 与 `sdk-preset` 实测）。
+> 本文适用于 **0.2.0 本地构建**，在 DSH Desktop `0.3.0-rc.4` 随附的 Web 与 `sdk-preset` 中验证。升级前请留意：原有 `dsh-full-freehand` 会话现在采用 OMP 工具；要继续只用 Bash，请新建会话选择「FreeHand · 原版 Bash」。安装不会替换 DSH 的标准模式。
 
-### 1. 克隆并打包（PowerShell）
+## 它能做什么，和 `Oh-My-DSH` 怎么选？
 
-当前仓库没有预编译 Release，先本地打包。打包会校验固定的微软源码，并在 `dist/` 生成 `dsh-full-freehand-0.1.8.tgz`，请留好固定路径供 profile 解析。
+`dsh-full-freehand`（0.2.0）提供两个预设，按需选用：
 
-```powershell
-git clone https://github.com/LanS10t/dsh-full-freehand.git
-Set-Location dsh-full-freehand
-npm ci --ignore-scripts
-npm run bundle
-Set-Location dist
-```
+- **默认预设 `dsh-full-freehand`（FreeHand · OMP 原生工具）**：使用 Microsoft FreeHand `3a712af` 主循环与可编辑上下文，直接声明 **OMP 19.8.2 同版 SDK 全部已启用的原生工具**（`tools.commands=false`，不额外附带 DSH/MCP/扩展工具）。
+- **显式预设 `dsh-full-freehand-bash`（FreeHand · 原版 Bash）**：只暴露微软 FreeHand 原版 `bash` 工具，交回 DSH 沙箱与审批策略执行，不加载 OMP 或其他 DSH 工具。
 
-### 2. 安装到 DSH Web 并启动
+**与 [Oh-My-DSH](https://github.com/LanS10t/Oh-My-DSH) 怎么选？**
+- 想要 **FreeHand 的运行循环、可编辑 `transcript.json` 和独立滚动摘要**（并兼得 OMP 19.8.2 原生工具，或随时切回原版纯 Bash），选 **`dsh-full-freehand`**。
+- 想要完整的 **Oh My Pi 19.8.2 原生主循环、系统提示、对话树与 OMP 上下文管理**，选 **[Oh-My-DSH](https://github.com/LanS10t/Oh-My-DSH)**。
+- 两者可以装在同一个 profile 中并存。
 
-```powershell
-$env:DSH_DESKTOP_DIR = (Resolve-Path (Read-Host '输入包含 DeepSeek Harness.exe 的目录')).Path
-$dsh = Join-Path $env:DSH_DESKTOP_DIR 'resources\runtime\cli\bin\dsh.cmd'
-$pkg = (Resolve-Path .\dsh-full-freehand-0.1.8.tgz).Path
-& $dsh plugin --profile web add $pkg --offline --ignore-scripts
-& $dsh web --dump-config | Select-String 'preset-dsh-full-freehand'
-& $dsh web
-```
+## 安装与第一次使用
 
-机器上 `dsh` 已在 `PATH` 时直接用 `dsh` 代替 `& $dsh`。想用独立环境，首次安装前先设置 `$env:DSH_HOME` 并在后续启动沿用。桌面 GUI 是另一个 profile：可在桌面「插件」选该 `.tgz`，或彻底退出 Desktop 后把 `web` 换成 `desktop` 安装再重启。
+### 环境与安装依赖
 
-### 3. 开新会话试一下
+- **DeepSeek Harness**：DSH Desktop `0.3.0-rc.4`（及其随附 CLI `resources\runtime\cli\bin\dsh.cmd`）
+- **Node.js** `>= 22`
+- **Python** `>= 3.10`（需可在宿主环境找到 `python`；或于配置中指定解释器绝对路径）
+- **Bun** `>= 1.4.4`（默认预设运行 OMP 原生工具所需）
+- **Git Bash**（仅在 Windows 使用显式 `dsh-full-freehand-bash` 原版 Bash 预设时需要，不要用 WSL 同名启动器）
+- **联网解析依赖**：安装 `.tgz` 时需要联网解析 npm 依赖，**请勿加 `--offline`**。
 
-在「插件 → 已安装」确认 `dsh-full-freehand`，配好模型后点**新建会话**，把模式切到 **`dsh-full-freehand`**，发：
-
-`请只读统计当前目录顶层各扩展名的文件数量，用表格汇总，不修改项目文件。`
-
-完成后发 `/dsh-full-freehand` 查看调用次数、上下文大小与文件位置。DSH 界面显示的上下文事件与 FreeHand 实际请求不完全一致；DSH 另外发的自动标题请求不计入其中，命令成败以终端退出码为准。
-
-**发给模型的内容**：主对话只声明微软原版 `bash`，使用原版提示、环境块和逐轮用量说明；自动摘要不声明工具。DSH 的工具目录、MCP、技能列表和正文、插件指南不会自动附加。用户原文、已存历史（含旧版已写入的文字）和实际工具结果不按关键词删改。宿主适配器会给输入图片加预览元数据；若需要原版图片消息格式，使用下方的 `freehand` 直连。
-
-## 风险与限制
-
-- **历史会带过去**：续接旧会话或从回答分支时，当前所选模型可能收到旧文字、图片和工具结果；切换供应商、模式或 profile 不是清空历史。要隔离请新建会话；跨信任域请另开终端设独立 `DSH_HOME`、换工作区并单独安装。
-- **Windows 权限弹窗**：受限沙箱阻止 Git Bash 启动时（插件先用 `printf dsh-bash-ready` 检测），连只读命令也会逐条询问「仅本次完整访问」。批准后该命令**不受工作区沙箱限制**（即使会话显示「仅可查看」），拒绝或无审批人则不执行；想禁止放权可设 `windowsAccess: restricted`（见下）。
-- **停止不是撤回**：待审批点「拒绝」，运行中点「停止生成」。停止或报错不撤回已发文字、不回滚文件改动，也不自动重跑中断命令。旧版 `/rewind` 已在 DSH `0.3.0-rc.3` 移除入口，恢复文件请用 Git 或备份。
-- **本地留痕**：DSH 保留审计记录；插件在 `DSH_HOME/dsh-full-freehand/` 保存 `sessions/`、`revisions/`、`trace/`，并在可写工作区 `.dsh-full-freehand/<会话散列>/` 保存 `transcript.json` 和命令日志（首次获批前就可能创建，仅带 `*` 的 `.gitignore`，不是访问控制；只读模式不写该副本）。不要共享、提交或上传这些目录，停止或卸载不会删除它们。
-
-## 更多内容
-
-<details>
-<summary>免密钥本地演示与 macOS / Linux 命令</summary>
-
-**免密钥演示**（仅需 `.tgz`、DSH Desktop、Python 3.10+、Git for Windows 和 Node 22+；不要填真实密钥）：
+### 1. 安装插件
 
 ```powershell
-$env:DSH_DESKTOP_DIR = (Resolve-Path (Read-Host '输入包含 DeepSeek Harness.exe 的目录')).Path
-$pkg = (Resolve-Path .\dsh-full-freehand-0.1.8.tgz).Path
-$demo = Join-Path ([IO.Path]::GetTempPath()) ('freehand-demo-' + [guid]::NewGuid())
-New-Item -ItemType Directory $demo | Out-Null
-tar -xf $pkg -C $demo
-node "$demo\package\demo\start.mjs" $pkg
+# $dsh：DSH Desktop 随附 CLI 的绝对路径（已在 PATH 中可直接用 dsh.cmd）
+$dsh = '<DSH Desktop 安装目录>\resources\runtime\cli\bin\dsh.cmd'
+# 先从当前版本源码打包（见下方高级参考），或使用已构建的本地包。
+$pkg = (Resolve-Path '.\dist\dsh-full-freehand-0.2.0.tgz').Path
+
+& $dsh plugin --profile web add $pkg --ignore-scripts
 ```
 
-没有单独装 Node 时，最后一行改用 `& "$env:DSH_DESKTOP_DIR\resources\runtime\primary-runtime\dependencies\node\bin\node.exe" "$demo\package\demo\start.mjs" $pkg`。欢迎页选「添加 API Key → 稍后配置」；请用自动打开的页面且别分享登录链接。选中临时用户目录下的 `Documents\deepseek-harness\default-workspace`，切到 `dsh-full-freehand` 与 `loopback / gpt-6-astra`，可试 `统计 sample.txt 的行数`、`缺失文件`、`拒绝测试`、`长命令` 或 `/dsh-full-freehand`。它只响应固定样本；按 `Ctrl+C` 清除临时会话，解压目录自行删除。
+> 切勿加 `--offline`。安装后请重启 DSH Web / Desktop 实例并新建会话。
 
-**macOS / Linux**（命令写法，未在这些系统实跑）：
+### 2. 开启第一个会话
 
-```sh
-dsh plugin --profile web add "$PWD/dsh-full-freehand-0.1.8.tgz" --offline --ignore-scripts
-dsh web
+1. 在 DSH Web 点**新建会话**。
+2. 预设选择 **`dsh-full-freehand`**（界面显示为 **FreeHand · OMP 原生工具**）；若只需原版纯 Bash，另选 **`dsh-full-freehand-bash`**（**FreeHand · 原版 Bash**）。
+3. 模型直接选你在 DSH 中已配置好的模型即可，插件不保存凭据。
+4. 先发一条状态命令确认环境与工具列表：
+
+```text
+/dsh-full-freehand
+/fh-tools
 ```
 
-</details>
+然后可试一条只读任务：`只读统计当前目录顶层各扩展名的文件数量，用表格汇总，不修改任何文件。`
 
-<details>
-<summary>进阶配置、分支与插话</summary>
+## 模型管理：默认跟随、一键导入与单独细调
 
-直接走微软原生 Anthropic Messages 客户端时才需额外依赖（[requirements-anthropic.txt](requirements-anthropic.txt)，在 CPython 3.14 win32 x64 测过）：
+### 默认跟随 vs. 一键导入
 
-```powershell
-uv venv --python 3.14 --no-project .venv
-uv pip install --python .\.venv\Scripts\python.exe -r .\requirements-anthropic.txt
+- **默认跟随 DSH 当前模型**：无需任何额外配置，默认走 DSH 官方模型适配器，协议转换、鉴权与权限均由宿主负责，插件**不保存任何 API Key 或凭据**。
+- **一键导入模型引用**（`/fh-import`）：将 DSH 目录里已有的模型引用（`provider/model`）一键导入供 FreeHand 独立选择（不复制密钥、不改动当前选择）。
+- **查看或单独切换模型**：`/fh-model`（查看当前状态与已导入列表）；`/fh-model provider/model` 切换到指定独立模型（支持在末尾追加推理强度，如 `/fh-model provider/model high`）。
+- **恢复跟随 DSH**：`/fh-follow` 清除本插件在该 profile 的覆盖，切回 DSH 启动会话时的模型，不修改宿主默认值。使用 DSH 自带选择器改选模型时，宿主自己的保存规则仍适用。
+
+> 模型自身特性（上下文窗口、推理档位、多模态等）和调用权限由 DSH 宿主决定。
+
+## 上下文压缩与恢复默认
+
+FreeHand **自主管理自己的上下文与滚动摘要**（不使用 OMP 主循环的上下文管理）：
+
+- **默认策略**：上游自动压缩默认**关闭**，但在接近上下文窗口边缘时仍保留上游兜底摘要。
+- **查看与调整压缩策略**：`/fh-context` 查看当前开关与阈值；支持直接设置开关和 `threshold_tokens`、`reserve_tokens`、`keep_recent_tokens`（以及在高级设置中按模型覆盖 `compaction.model_overrides`）。
+- **立即手动摘要**：`/fh-compact` 按上游算法立刻压缩上下文，保留近期消息与工具调用配对。
+- **按模型指定阈值**：例如 `/fh-settings compaction.model_overrides {"provider/model":{"threshold_tokens":60000}}`，请替换为实际引用。摘要使用当前模型；如无法安全裁剪或摘要无效，保留原文。DSH 底栏是宿主计量，并非 FreeHand 的压缩阈值。
+
+### 调整设置与恢复默认（短例）
+
+```text
+# 1. 查看当前压缩策略，并开启自动摘要（阈值 / 预留 / 近期保留）
+/fh-context
+/fh-context on 60000 16384 20000
+
+# 2. 修改单项高级设置（值为合法 JSON；字符串需加双引号）
+/fh-settings temperature 0.3
+
+# 3. 恢复单项或恢复压缩默认
+/fh-settings temperature reset
+/fh-context reset
 ```
 
-在目标 profile 的 `cordis.patch.yml`（参考 [cordis.patch.yml](cordis.patch.yml)）的 `id: dsh-full-freehand` 下按需补充 `config`，不要写密钥或重复同 id：
+> 更多高级项（含温度、输出上限、窗口、重试、队列以及默认预设下的 `omp.*` 工具选项）请在会话内运行 `/fh-settings` 按需查看；`temperature`、`max_output_tokens`、`context_window` 会按当前模型分别保存。
 
-```yaml
-- id: dsh-full-freehand
-  config:
-    # python: '虚拟环境 python 绝对路径（仅原生 Messages 需要）'
-    # windowsAccess: restricted  # 禁止 Windows 临时申请完整访问
-    mode: interactive
-    projectInstructions: false
-    options:
-      max_turns: 30
-      max_cost_usd: 1
-      compaction:
-        enabled: false
-```
+## 常用命令速查
 
-- `windowsAccess: restricted`：受限 Bash 无法启动时直接报错，不申请放权也不转调其他工具。只看文件可改用「标准模式」+「仅可查看」。
-- `mode`：`interactive`（默认，不限轮数）、`web`（加网页本地图片展示说明）、`headless`（短提示与单次预算，仍走 DSH 会话）。
-- `projectInstructions`：默认 `false`。仅在可信目录开启，才会读取项目的 `AGENTS.md`/`CLAUDE.md`；不扫描项目技能，也不从插件状态目录加载个人指令或技能。`gitBashDir` 可手动指定 Windows Git `bin` 绝对目录。
-- `options`：透传给上游 `session.new_config`（如 `max_turns`、`max_cost_usd`、`pricing_per_token`、`compaction`、`bash_timeout_s`、`tool_output_max_chars`）。费用上限不是服务端硬限额；自动摘要默认关，但窗口快满时上游仍可能请求一次兜底摘要。
-- `request_extra`：须为 JSON 对象。不能借它替换模型、提示、历史或工具（包括旧式 `functions`/`function_call`）；发现冲突时会在发送主请求前报错，请移除对应字段。直连 Chat 仍可传 `temperature` 等推理参数。
-- `transport`：`auto`（默认）、`dsh`（强制走宿主适配器，适合组织代理与专属鉴权，`request_extra` 仅收数值 `temperature`）、`freehand`（直连 `openai-completions`/`openai-responses`/`anthropic-messages`，需 HTTPS 或本地回环且无自定义头）。`config.routes` 可配受信的 `{api, baseURL, apiKeyEnv}`。
-- **在途插话**：仅微软 Responses WebSocket 在交互模式支持（默认仅 OpenAI 官方 GPT-6+，兼容服务可设 `options.mid_turn_steering: true` 或 `"on"`）。撤回只限仍在队列中的消息；发出后停止不撤销传输，硬退出不保证恢复。
-- **分支与旧历史**：Web 中悬停已完成助手回答可「在新对话中分支」，新分支不继承后续消息但共用工作区文件。换供应商继续旧会话时插件仅尝试写宿主警告，不能靠它拦住发送。SDK 用 `sdk-preset`（设 `agent-preset-registry` 的 `config.default: dsh-full-freehand`，重启后 `session/resume` 传原 `sessionId`），普通 `session/prompt` 是下一轮排队。
+| 命令 | 说明 |
+|---|---|
+| `/dsh-full-freehand` | 查看当前模型、会话调用次数、上下文 token 与设置入口 |
+| `/fh-import` | 一键导入 DSH 已有模型引用（不复制凭据） |
+| `/fh-model [provider/model]` | 查看模型状态，或切换到已导入的独立模型 |
+| `/fh-follow` | 恢复默认跟随 DSH 当前会话模型 |
+| `/fh-tools` | 查看当前会话实际生效的工具名单与权限模式 |
+| `/fh-context [参数]` | 查看、设置或 `reset` 压缩方式与阈值 |
+| `/fh-compact` | 立即执行一次 FreeHand 摘要压缩 |
+| `/fh-settings [键] [JSON值\|reset]` | 查看高级项、修改单项设置或恢复默认 |
 
-</details>
+## 风险、边界与限制
 
-<details>
-<summary>卸载、排查与开发测试</summary>
+- **续接与分叉会发送历史**：续接旧会话或从回答分支时，当前所选模型会收到历史文字、图片与工具结果。跨敏感项目或跨信任域请使用独立 `DSH_HOME` 与工作区并**新建会话**。
+- **停止不是撤回**：停止生成或拒绝审批不会撤回已发给模型的内容，也不会回滚已修改的磁盘文件；请使用 Git 或备份恢复。
+- **OMP 工具与子进程限制**：默认预设的子任务和工具受 OMP 19.8.2 能力与 DSH 沙箱约束，**不保证 DAP/LSP 等需管道的子进程工具可用**。
+- **原版 Bash 预设的 Windows 权限提示**：仅当你显式选用 `dsh-full-freehand-bash` 且 Windows 受限沙箱阻止 Git Bash 启动时，插件会逐条经 DSH 请求「仅本次完整访问」；拒绝或无审批人则不执行（也可在配置中设 `windowsAccess: restricted` 禁止放权）。
+- **本地留痕**：插件会在 `DSH_HOME/dsh-full-freehand/` 保存状态与偏好，并在可写工作区 `.dsh-full-freehand/<会话散列>/` 保存 `transcript.json` 和命令日志（只读模式不写工作区副本）。请勿提交或公开这些目录；卸载插件不会删除已有历史。
 
-停用：新会话改回「标准模式」。卸载前先停任务并退出宿主：
+## 卸载
+
+先停止进行中的任务并退出 DSH 宿主，再执行：
 
 ```powershell
 & $dsh plugin --profile web remove dsh-full-freehand
-& $dsh web --dump-config | Select-String 'preset-dsh-full-freehand'
 ```
 
-第二条应无匹配；手工改过的配置先备份再只删该条。旧会话依赖本预设，历史与状态会保留，重装同 `.tgz` 可恢复，回滚则先卸后装旧包。
+---
 
-- 看不到预设：确认安装与启动同一 profile 并重启，且 DSH 满足 `>=0.3.0-rc.3 <0.4.0`。
-- 缺 Python 或 `anthropic`：核对 `python` 路径并在该环境安装依赖；缺 Git Bash 请设 `gitBashDir`。
-- 模型/密钥报错：在「设置 → 模型」核对协议、地址与密钥引用，提 issue 别贴会话内容或认证日志。
+## 高级参考（按需展开）
 
-开发对比测试请在**源码仓库根目录**运行（Windows 需先把 Git for Windows 的 `bin` 放进当前终端 `PATH`，并设 `DSH_DESKTOP_DIR` 或直接指向 CLI 的 `DSH_BIN`）：
+<details>
+<summary><strong>从源码构建、0.1.8 旧版说明与原生直连选项</strong></summary>
 
-```powershell
-npm ci --ignore-scripts
-npm run bundle
-npm test
-```
-
-`npm test` 默认跳过可选 Messages 用例。要用全部三种协议对照固定上游 `3a712af82a5a0f3f7097563b7dceae0489e2ed9e`，先检出该提交并建好 `.venv`，再把 `FREEHAND_SOURCE` 设为 `<ref>/src`、`FREEHAND_PYTHON` 设为 `.venv` 中 `python.exe` 的绝对路径后重跑 `npm test`。`npm run build` 会按 [upstream.lock.json](upstream.lock.json) 校验 SHA-256 并生成 `src/bash.json`；插件无 npm 运行时依赖和安装脚本。
+- **从源码本地打包**：在源码根目录执行 `npm ci --ignore-scripts` 与 `npm run bundle`，将在 `dist/` 生成 `.tgz`；打包过程会按 [upstream.lock.json](upstream.lock.json) 校验固定的 Microsoft FreeHand `3a712af` 源码摘要。安装该 `.tgz` 时请不要加 `--offline`。
+- **0.1.8 公开旧版差异**：`0.1.8` 仅提供微软原版 Bash 预设（不带 OMP 原生工具与 `/fh-*` 命令），并依赖 `cordis.patch.yml` 中的静态 `config` 进行调整。
+- **静态配置项（`cordis.patch.yml`）**：仍可在目标 profile 的 `cordis.patch.yml` 的 `id: dsh-full-freehand` 下配置 `python`（解释器路径）、`bun`（Bun 路径）、`gitBashDir`（原版 Bash 预设用）、`windowsAccess: restricted`、`mode`（`interactive` / `web` / `headless`）、`projectInstructions`（默认 `false`）及 `options`。切勿在配置文件中写入密钥。
+- **高级选项**：`/fh-settings omp.read` 查看读取设置；`/fh-settings omp.grep.enabled false` 关闭 `grep`，`/fh-settings omp.grep.enabled reset` 恢复。`/fh-settings queue "next-turn"` 将工具执行期间的新输入留到下一轮。`/fh-settings promptSuffix "请简练作答"` 添加自定指令，`/fh-settings promptSuffix reset` 移除。工具行为、任务并发与递归深度按 SDK 校验；不开放解除沙箱、绕过审批、加载项目扩展或切换子任务授权。子任务使用当前 DSH 模型，不运行 OMP 主循环的排队、重试或压缩设置。
+- **模型协议**：常规 Chat、Responses 和 Messages 都经 DSH 适配器，无需另装 Python SDK。`transport: freehand` 仅供原版 Bash 预设的无鉴权本机回环测试；不接收 DSH 凭据，不能代替需要密钥的 Messages 服务。
+- **免密钥演示与开发测试**：可参考仓库内 `demo/start.mjs` 与 `npm test`（详见 `package.json`）。
 
 </details>
 
-## 来源与许可
+## 许可与归属
 
-- [Microsoft FreeHand v0.1.5](https://github.com/microsoft/FreeHand/tree/50ffa8842478ff61982d1b2b543fe8486412566c)（[PyPI `freehand-ai 0.1.5`](https://pypi.org/project/freehand-ai/0.1.5/)），实际固定于核定时较新的 [main `3a712af`](https://github.com/microsoft/FreeHand/tree/3a712af82a5a0f3f7097563b7dceae0489e2ed9e)，见 [upstream.lock.json](upstream.lock.json)。
-- [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)：使用宿主服务，未打包宿主。
-- **自有部分**：仅 LanS10t 原创的适配代码及配套材料采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)（`LicenseRef-MITNC-1.0`）。这是源码可用许可，不是普通 MIT，也不是 OSI 认可的开源许可。对 Anthropic 等特定主体的授权排除及独立用户选择工具的条件见许可第 2 条。
-- **第三方部分**：`vendor/`、由上游生成的 `src/bash.json` 和其他第三方材料仍按各自原许可授权，不适用 MITNC。微软 MIT 全文和第三方声明见 [vendor/LICENSE](vendor/LICENSE)、[vendor/THIRD_PARTY_NOTICES.md](vendor/THIRD_PARTY_NOTICES.md) 和 [NOTICE](NOTICE)。
-- **既有授权**：此前按 MIT 分发的内容仍可依原授权使用。[原 MIT 全文](LICENSE-MIT-legacy) 随包保留，不代表新增的 MITNC 内容也可按 MIT 使用。
+- **自有部分**：仅 LanS10t 原创的适配代码及配套材料采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)（SPDX：`LicenseRef-MITNC-1.0`）。这是源码可见许可，不是普通 MIT，也不是 OSI 认可的开源许可。第 2 条对 Anthropic 等特定主体的排除及独立用户使用条款见许可原文。
+- **第三方与上游**：
+  - [Microsoft FreeHand](https://github.com/microsoft/FreeHand/tree/3a712af82a5a0f3f7097563b7dceae0489e2ed9e)（`freehand-ai 0.1.5` / 固定提交 `3a712af`）：`vendor/` 与生成的 `src/bash.json` 继续沿用微软原 MIT 许可，见 [vendor/LICENSE](vendor/LICENSE)、[vendor/THIRD_PARTY_NOTICES.md](vendor/THIRD_PARTY_NOTICES.md) 和 [upstream.lock.json](upstream.lock.json)。
+  - [Oh My Pi 19.8.2](https://github.com/can1357/oh-my-pi/releases/tag/v19.8.2) 依赖包独立安装、遵循其各自 MIT 及第三方声明；0.2.0 中 `src/omp/` 适配自 [LanS10t/Oh-My-DSH](https://github.com/LanS10t/Oh-My-DSH)。
+  - 此前按 MIT 分发的内容仍可依原授权使用（原 MIT 全文保留于 [LICENSE-MIT-legacy](LICENSE-MIT-legacy)）。完整归属见 [NOTICE](NOTICE)。
+- **声明**：本项目并非微软、Oh My Pi 或 DeepSeek 官方发行；DeepSeek Harness 由用户自行安装。

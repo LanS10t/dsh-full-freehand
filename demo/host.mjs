@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -18,7 +18,7 @@ function launcher() {
     join(root, 'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js')]
 }
 
-export function sandbox() {
+export function sandbox({ dependencies, bun } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'dsh-ff-'))
   const dir = name => { const path = join(root, name); mkdirSync(path); return path }
   const cwd = dir('work'), home = dir('home'), temp = dir('temp')
@@ -26,10 +26,13 @@ export function sandbox() {
     TMPDIR: temp, TEMP: temp, TMP: temp, DSH_HOME: dir('dsh'), DSH_PRIMARY_RUNTIME: '',
     XDG_CONFIG_HOME: dir('config'), XDG_CACHE_HOME: dir('cache'), XDG_DATA_HOME: dir('data'),
     PNPM_HOME: dir('pnpm'), npm_config_cache: dir('npm'), CI: 'true', GIT_CONFIG_NOSYSTEM: '1',
+    npm_config_userconfig: join(home, 'empty.npmrc'), npm_config_globalconfig: join(home, 'global.npmrc'),
+    npm_config_registry: 'https://registry.npmjs.org/', GIT_CONFIG_GLOBAL: join(home, 'empty.gitconfig'),
     DSH_FF_SYNTHETIC: 'local-only', FREEHAND_HOME: dir('reference') }
   for (const key of ['PATH', 'SystemRoot', 'ComSpec', 'PATHEXT', 'WINDIR', 'LANG', 'SHELL', 'USERNAME', 'USER']) {
     if (process.env[key]) env[key] = process.env[key]
   }
+  if (bun) env.PATH = `${bun};${env.PATH}`
   const [exe, ...prefix] = launcher()
   const options = { cwd, env: { ...env, ...(prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }, windowsHide: true }
   function cli(...args) {
@@ -38,7 +41,14 @@ export function sandbox() {
     })
   }
   function install(file, profile = 'sdk-preset') {
-    cli('plugin', '--profile', profile, 'add', resolve(file), '--offline', '--ignore-scripts')
+    let target = resolve(file)
+    if (dependencies && target.endsWith('.tgz')) {
+      const unpacked = mkdtempSync(join(root, 'bundle-'))
+      execFileSync('tar', ['-xzf', target, '-C', unpacked], options)
+      target = join(unpacked, 'package')
+      symlinkSync(resolve(dependencies), join(target, 'node_modules'), 'junction')
+    }
+    cli('plugin', '--profile', profile, 'add', target, ...(dependencies ? ['--offline'] : []), '--ignore-scripts')
     assert(existsSync(join(env.DSH_HOME, 'profiles', profile, 'package.json')))
   }
   function remove(name, profile = 'sdk-preset') { cli('plugin', '--profile', profile, 'remove', name) }

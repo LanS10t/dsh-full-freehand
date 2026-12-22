@@ -25,7 +25,7 @@ export function apply(ctx, config) {
     const boundary = events.find(event => event.type === (config.cut || 'turn/end')).seq
     for (const id of config.children || ['fork', 'rewind']) {
       const child = await agent.session.readonlyView().fork(id, {
-        at: boundary, meta: { agentPreset: 'dsh-full-freehand',
+        at: boundary, meta: { agentPreset: 'dsh-full-freehand-bash',
           ...(id === 'rewind' ? { origin: 'rewind', parentSession: agent.session.id } : {}) },
       })
       await child.close()

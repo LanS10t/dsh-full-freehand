@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { sandbox, loopback } from '../demo/host.mjs'
+import { sandbox as isolated, loopback } from '../demo/host.mjs'
 import { responses, messages } from './protocols.mjs'
 import { WebSocketServer } from 'ws'
 import { pathToFileURL } from 'node:url'
@@ -12,7 +12,24 @@ import { pathToFileURL } from 'node:url'
 const plugin = 'dsh-full-freehand'
 const archive = resolve(process.env.FREEHAND_ARCHIVE || `dist/${plugin}-${JSON.parse(readFileSync('package.json')).version}.tgz`)
 const read = file => JSON.parse(readFileSync(file, 'utf8'))
-const preset = { id: 'agent-preset-registry', config: { default: plugin } }
+const preset = { id: 'agent-preset-registry', config: { default: `${plugin}-bash` } }
+// These differential cases deliberately select the original FreeHand transport
+// on an unauthenticated loopback endpoint, not the product's default OMP preset.
+function sandbox() {
+  const box = isolated({ dependencies: process.env.FREEHAND_DEPS || 'node_modules' })
+  const sdk = box.sdk
+  box.sdk = (patches, ...args) => {
+    const route = patches.find(p => p.id === 'llm-pi-ai')?.config.providers
+    const local = route && !Object.values(route).some(r => r.headers || r.api === 'anthropic-messages')
+    if (local && patches.includes(preset)) {
+      const existing = patches.find(row => row.id === plugin)
+      patches = existing ? patches.map(row => row === existing ? { ...row, config: { transport: 'freehand', ...row.config } } : row)
+        : [...patches, { id: plugin, config: { transport: 'freehand' } }]
+    }
+    return sdk(patches, ...args)
+  }
+  return box
+}
 const privateRoot = (box, id) => join(box.env.DSH_HOME, plugin, 'sessions', createHash('sha256').update(id).digest('hex'))
 const call = (id, command, extra) => ({ type: 'function', id,
   function: { name: 'bash', arguments: JSON.stringify({ description: 'Run the synthetic sample', command, ...extra }) } })
@@ -189,7 +206,7 @@ test('installed preset isolates the final HTTP conversation, not the host regist
         try {
           await sdk.initialize()
           const events = await sdk.prompt(`wire-${id}`, 'keep native tools')
-          assert.match(events.at(-1).data.reason.error.message, /request_extra/)
+          assert.match(events.at(-1).data.reason.error?.message ?? '', /request_extra/, id)
           assert.equal(m.requests.length, 0)
         } finally { await sdk.close() }
       }
@@ -586,7 +603,7 @@ test('DSH installed Microsoft Agent differential', async t => {
     writeFileSync(join(box.cwd, 'sample.txt'), 'one\ntwo\nthree\n')
     const git = process.env.FREEHAND_GIT || join(process.env.ProgramFiles, 'Git')
     for (const mode of ['workspace-write', 'read-only']) {
-      for (const [kind, bin] of [['standard', 'usr/bin'], ['native-bash', 'bin'], ['native-bash', 'usr/bin'], [plugin, 'usr/bin']]) {
+      for (const [kind, bin] of [['standard', 'usr/bin'], ['native-bash', 'bin'], ['native-bash', 'usr/bin'], [`${plugin}-bash`, 'usr/bin']]) {
         const tool = call('wc', 'wc -l sample.txt')
         if (kind === 'standard') tool.function.name = 'pwsh'
         const m = await loopback((_, res, i) => answer(i === 1 ? { tool_calls: [tool] } : 'ok', res, i))

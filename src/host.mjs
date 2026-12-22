@@ -8,7 +8,7 @@ import { Projection } from './projection.mjs'
 import { checkpoint, historySeed } from './history.mjs'
 import { adapterReply } from './adapter.mjs'
 import { toolEngines } from './omp.mjs'
-import { bashPreset, home, initializeSettings, openSettings, sessionRoot, sessions } from './settings.mjs'
+import { bashPreset, configuring, home, initializeSettings, openSettings, sessionRoot, sessions } from './settings.mjs'
 
 export const name = 'dsh-full-freehand'
 export const inject = ['agentPresets', 'agents', 'llm', 'tools', 'workingDirectory', 'fs', 'sandboxPolicy', 'sandbox', 'subprocess',
@@ -25,7 +25,10 @@ function modelRoute(ctx, config, request, owner) {
   const model = route?.models?.find(m => m.id === request.model)
   const api = model?.api ?? route?.api
   const context_window = options.context_window ?? owner.info?.context?.contextWindow ?? model?.contextWindow
-  const settings = { ...options, context_window, model: request.model, auth: 'none', api_key_env: null,
+  // DSH provider/model overrides were resolved before the private Responses
+  // projection. Never apply budgets for a different provider with the same id.
+  const { model_overrides, ...compaction } = options.compaction
+  const settings = { ...options, compaction, context_window, model: request.model, auth: 'none', api_key_env: null,
     ...(request.reasoningEffort && { reasoning_effort: request.reasoningEffort }) }
   if (transport === 'freehand') {
     const url = route?.baseURL && new URL(route.baseURL)
@@ -278,7 +281,6 @@ export function apply(ctx, config) {
     active.set(owner.agent.session.id, state)
     return state
   }
-  const mounting = new WeakMap()
   async function mount(agent, signal = new AbortController().signal) {
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
     const previous = sessions.get(agent)
@@ -312,17 +314,40 @@ export function apply(ctx, config) {
     await initializeSettings(owner, signal)
   }
   ctx.on('agent/created', ({ agent, signal }) => mount(agent, signal), { prepend: true })
-  // Desktop rebinds a blank Agent in place; it does not announce agent/created again.
-  ctx.on('agent-preset/selected', id => {
+  // A blank agent can be rebound without another creation event. ToolStep is
+  // captured *before* pre-step, so latch a pending prompt behind DSH maintenance.
+  // The creation announcement itself can still own a maintenance slot.
+  function refresh(agent) {
+    if (configuring.has(agent)) return
+    const task = agent.whenIdle().then(() => {
+      if (ctx.agents.get(agent.id) !== agent) return
+      return agent.runMaintenance(async signal => {
+        let preset
+        do {
+          preset = ctx.agentPresets.composedPreset(agent.ctx)
+          await mount(agent, signal)
+          const owner = sessions.get(agent)
+          if (owner && !owner.error) await owner.sync(agent.model.current(), signal)
+          signal.throwIfAborted()
+        } while (preset !== ctx.agentPresets.composedPreset(agent.ctx))
+      })
+    }).finally(() => configuring.delete(agent))
+    configuring.set(agent, task)
+    task.catch(() => ctx.logger.warn('FreeHand：预设或模型初始化失败，请查看设置。'))
+  }
+  ctx.on('agent-preset/selected', (id, preset) => {
     const agent = ctx.agents.get(id)
-    if (!agent || agent.status === 'running') return
-    const task = (mounting.get(agent) ?? Promise.resolve()).then(() => mount(agent))
-    mounting.set(agent, task)
-    task.catch(() => ctx.logger.warn('FreeHand：预设初始化失败，请查看设置。'))
+    if (!agent || agent.status === 'running' || !sessions.has(agent) && preset !== name && preset !== bashPreset) return
+    refresh(agent)
+  })
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'model/selection') return
+    const agent = ctx.agents.get(session.id)
+    const state = sessions.get(agent)
+    if (state?.config && !state.busy && agent.status === 'idle') refresh(agent)
   })
   ctx.on('agent/pre-step', async (event, next) => {
     const { agent, signal, messages, modelSelection } = event
-    if (mounting.has(agent)) await mounting.get(agent)
     const owner = sessions.get(agent)
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
     const recorded = ctx.agentPresets.presetForSession(agent.session)

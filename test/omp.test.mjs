@@ -94,6 +94,30 @@ test('default preset keeps OMP schemas, executes ordered native tools, respects 
     await prompt(sdk, 'standard-after', 'ordinary')
     assert(provider.requests.at(-1).body.tools.some(t => t.function.name === 'foreign_echo'))
     await sdk.close()
+    // Live blank session, not a launch default. The first prompt must not
+    // capture an empty registry while the scoped Bun session is loading.
+    sdk = box.sdk([provider.patch, foreign, control(box, [], { select: plugin })])
+    await sdk.initialize()
+    const before = provider.requests.length
+    await prompt(sdk, 'at-creation', 'use selected preset immediately')
+    assert.equal(provider.requests.length, before + 1)
+    assert.deepEqual(provider.requests.at(-1).body.tools, first.tools)
+    await sdk.close()
+    sdk = box.sdk([provider.patch, foreign, control(box, [], { rebind: plugin })])
+    await sdk.initialize()
+    const live = provider.requests.length
+    await prompt(sdk, 'roster', 'standard baseline')
+    const requests = provider.requests.slice(live).map(r => r.body)
+    assert.equal(requests.length, 4)
+    const baseline = requests.at(-1)
+    assert(baseline.tools.some(t => t.function.name === 'foreign_echo'))
+    for (const id of ['blank-rebound', 'concurrent-standard', 'back-to-standard']) {
+      const matches = requests.filter(r => JSON.stringify(r.messages).includes(id))
+      assert.equal(matches.length, 1, id)
+      assert.deepEqual(matches[0].tools, id === 'blank-rebound' ? first.tools : baseline.tools)
+      assert.equal(JSON.stringify(matches[0].messages).includes('Your editable context is stored'), id === 'blank-rebound')
+    }
+    await sdk.close()
     box.remove(plugin)
     assert.doesNotMatch(box.cli('sdk-preset', '--dump-config'), /preset-dsh-full-freehand/)
   } finally { await sdk?.close(); provider.close() }

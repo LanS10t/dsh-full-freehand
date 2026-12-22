@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 export const plugin = 'dsh-full-freehand'
 export const bashPreset = `${plugin}-bash`
 export const sessions = new WeakMap()
+export const configuring = new WeakMap()
 export const home = resolve(process.env.DSH_HOME || join(homedir(), '.dsh'), plugin)
 export const sessionRoot = id => join(home, 'sessions', createHash('sha256').update(id).digest('hex'))
 const fullName = ({ provider, model }) => `${provider}/${model}`
@@ -63,7 +64,7 @@ async function resolveRoute(ctx, selection, signal) {
 
 function effective(base, prefs, selection, bash) {
   const options = { ...base.options, compaction: { ...base.options?.compaction } }
-  const config = { ...base, options, omp: { ...base.omp } }
+  const config = { ...base, mode: base.mode ?? defaults.mode, options, omp: { ...base.omp } }
   const controls = prefs.controls?.[fullName(selection)] ?? {}
   for (const [key, value] of Object.entries({ ...prefs.values, ...controls })) {
     if (bash && key.startsWith('omp.') || !bash && Object.hasOwn(original, key)) continue
@@ -151,6 +152,8 @@ export function commands(ctx) {
       name, definitionId: `${plugin}/${name}`, description, recordInput: false,
       ...(hint && { input: { hint } }),
       async handler({ agent, rawInput, signal }) {
+        const pending = configuring.get(agent)
+        if (pending) await pending
         const state = sessions.get(agent)
         if (!state || agent.status === 'running' || state.busy) return { kind: 'error', text: '请在空闲的 FreeHand 会话中操作。' }
         state.busy = true

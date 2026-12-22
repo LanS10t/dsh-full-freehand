@@ -52,10 +52,10 @@ const supported = [
   'grep.contextBefore', 'grep.contextAfter', 'astGrep.enabled', 'astEdit.enabled', 'find.enabled',
   'find.hitThreshold', 'find.timeoutMs', 'debug.enabled', 'checkpoint.enabled', 'web_search.enabled',
   'github.enabled', 'gitlab.enabled', 'ask.enabled', 'todo.enabled', 'wait.idleTimeout',
-  'task.eager', 'task.autoParallel', 'task.batch', 'task.steps', 'task.structured', 'task.maxConcurrency',
+  'task.batch', 'task.steps', 'task.structured', 'task.maxConcurrency',
   'task.maxRecursionDepth', 'task.maxRuntimeMs', 'task.agentIdleTtlMs', 'task.maxIdleAgents',
-  'task.softRequestBudget', 'task.agentSoftRequestBudget', 'task.disabledAgents', 'task.maxEffort',
-  'task.enableEffort', 'task.isolation.enabled', 'task.isolation.apply', 'task.isolation.merge',
+  'task.softRequestBudget', 'task.agentSoftRequestBudget', 'task.disabledAgents',
+  'task.isolation.enabled', 'task.isolation.apply', 'task.isolation.merge',
   'task.isolation.commits', 'lsp.requestTimeout', 'lsp.diagnosticsOnEdit', 'lsp.diagnosticsOnWrite',
   'lsp.diagnosticsDeduplicate', 'lsp.formatOnWrite',
 ]

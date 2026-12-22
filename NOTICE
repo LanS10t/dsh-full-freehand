@@ -3,6 +3,12 @@ dsh-full-freehand
 This is an independent plugin, not an official Microsoft or DeepSeek
 distribution. DeepSeek Harness is not bundled.
 
+src/omp/ adapts the sandbox channel, dispatch guards, question bridge,
+artifact storage and tool worker from LanS10t/Oh-My-DSH 0.5.0, commit
+668e8046d5953f03af5436a4b93edbf2abc098ee, for FreeHand-owned turns.
+See src/omp/NOTICE, LICENSE and LICENSE-MIT. Oh My Pi SDK dependencies
+are pinned at 19.8.2; no host, model credentials or personal profile is bundled.
+
 The MIT + NO CLAUDE License (MITNC-1.0, see LICENSE) applies only to
 LanS10t's original contributions to the adapter and accompanying materials.
 It does not apply to vendor/, the generated src/bash.json or any other
@@ -16,8 +22,10 @@ Microsoft FreeHand (freehand-ai 0.1.5)
 Copyright (c) Microsoft Corporation.
 https://github.com/microsoft/FreeHand/tree/3a712af82a5a0f3f7097563b7dceae0489e2ed9e
 
-vendor/freehand/ contains the unmodified subset of upstream src/freehand/
-listed in upstream.lock.json. src/bash.json is generated from the upstream
+vendor/freehand/ contains the subset of upstream src/freehand/ listed in
+upstream.lock.json. The only source change is a host_tools dispatch branch
+in runtime/agent.py. scripts/build.py checks the exact edit and verifies the
+original bytes against the lock. src/bash.json is generated from the upstream
 tool_specs declaration by scripts/build.py. See vendor/LICENSE (MIT) and
 vendor/THIRD_PARTY_NOTICES.md for the original notices and license texts.
 

@@ -1,7 +1,7 @@
 {
   "name": "dsh-full-freehand",
-  "version": "0.1.8",
-  "description": "Microsoft FreeHand 智能体：原始模型循环、可编辑上下文与 DSH 权限管线",
+  "version": "0.2.0",
+  "description": "FreeHand 智能体与可编辑上下文，默认使用 OMP 原生工具，跟随 DSH 模型与权限",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "repository": {
@@ -11,11 +11,15 @@
   "type": "module",
   "engines": {
     "node": ">=22",
-    "dsh": ">=0.3.0-rc.3 <0.4.0"
+    "dsh": ">=0.3.0-rc.4 <0.4.0",
+    "bun": ">=1.4.4"
   },
   "exports": {
     ".": "./src/host.mjs",
     "./tool": "./src/tool.mjs",
+    "./omp": "./src/omp.mjs",
+    "./omp/locale/*.json": "./locale/*.json",
+    "./omp/icon": "./icon.svg",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./tool/locale/*.json": "./locale/*.json",
@@ -30,6 +34,9 @@
     "cordis.patch.yml",
     "demo/*.mjs",
     "src/*.mjs",
+    "src/omp/*.mjs",
+    "src/omp/LICENSE*",
+    "src/omp/NOTICE",
     "src/*.py",
     "src/bash.json",
     "locale/*.json",
@@ -44,12 +51,19 @@
     "LICENSE",
     "LICENSE-MIT-legacy",
     "NOTICE",
-    "README.md"
+    "README.md",
+    "README.en.md"
   ],
   "scripts": {
     "build": "python -I -B scripts/build.py",
     "bundle": "npm run build && npm pack --pack-destination dist",
     "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@oh-my-pi/pi-agent-core": "19.8.2",
+    "@oh-my-pi/pi-ai": "19.8.2",
+    "@oh-my-pi/pi-coding-agent": "19.8.2",
+    "@oh-my-pi/pi-utils": "19.8.2"
   },
   "devDependencies": {
     "ws": "8.23.3"

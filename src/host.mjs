@@ -220,8 +220,9 @@ async function* driveStream(ctx, config, state, request) {
     } else if (kind === 'read' || kind === 'publish' || kind === 'image') {
       worker.send({ kind, ...await view.exchange(packet) })
     } else if (kind === 'usage') {
-      state.baseline ??= packet.totals
-      usage = packet.totals
+      // The first packet restores session totals; only account() sends subsequent ones.
+      if (!state.baseline) state.baseline = packet.totals
+      else usage = packet.totals
     } else if (kind === 'delta' || kind === 'assistant') {
       if (kind === 'assistant') committed += packet.text
       const text = kind === 'delta' ? packet.text : committed.startsWith(output) ? committed.slice(output.length) : ''
@@ -234,7 +235,13 @@ async function* driveStream(ctx, config, state, request) {
       if (kind === 'end') {
         await worker.stop()
         state.worker = undefined
-        if (packet.status === 'error') throw Error(`${name}: ${packet.text}`)
+        if (packet.status === 'error' || packet.status === 'context_full') {
+          // Preserve successful work (e.g. a summary) on the failed attempt. Throw
+          // rather than returning a retryable finish: FreeHand owns overflow recovery.
+          if (usage) yield { type: 'usage', usage: deltaUsage(state.baseline, usage) }
+          const hint = packet.status === 'context_full' ? '上下文超出模型窗口，请缩短输入或换用更大窗口的模型。' : ''
+          throw Error(`${name}: ${hint}${packet.text}`)
+        }
         state.settled = true
         if (packet.text && (!committed || !['replied', 'done'].includes(packet.status))) {
           committed += packet.text

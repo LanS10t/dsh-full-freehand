@@ -16,12 +16,12 @@ const read = file => JSON.parse(readFileSync(file, 'utf8'))
 const tool = (name, args) => ({ name, arguments: JSON.stringify(args) })
 const control = (box, commands = [], extra) => ({ insert: [{ id: 'fh-test-controls', name: pathToFileURL(resolve('test/control.mjs')).href,
   config: { commands, file: join(box.root, 'control.json'), ...extra } }] })
-function chat(body, res, i, result) {
+function chat(body, res, i, result, input = 500, output = 20) {
   const text = typeof result === 'string'
   const delta = text ? { content: result } : { tool_calls: [result].flat().map((fn, index) => ({ index, id: `tool_${i}_${index}`, type: 'function', function: fn })) }
   const chunk = { id: `local-${i}`, object: 'chat.completion.chunk', model: body.model,
     choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: text ? 'stop' : 'tool_calls' }],
-    usage: { prompt_tokens: 500, completion_tokens: 20, total_tokens: 520 } }
+    usage: { prompt_tokens: input, completion_tokens: output, total_tokens: input + output } }
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   res.end(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`)
 }
@@ -121,6 +121,98 @@ test('default preset keeps OMP schemas, executes ordered native tools, respects 
     box.remove(plugin)
     assert.doesNotMatch(box.cli('sdk-preset', '--dump-config'), /preset-dsh-full-freehand/)
   } finally { await sdk?.close(); provider.close() }
+})
+
+test('context overflow: only FreeHand retries, failed attempts retain only successful usage across restart', async t => {
+  const box = lab(t)
+  box.install(archive)
+  writeFileSync(join(box.cwd, 'sample.txt'), 'READ-AFTER-COMPACTION')
+  const overflow = { code: 'context_length_exceeded', message: 'maximum context length exceeded' }
+  const replies = []
+  const m = await loopback((body, res, i) => {
+    const result = replies.shift()
+    if (result === overflow) {
+      res.writeHead(400, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify({ error: overflow }))
+    }
+    if (!body.tools?.length) return chat(body, res, i, result ?? 'unexpected summary', 180, 8)
+    return chat(body, res, i, result ?? 'unexpected retry')
+  })
+  Object.assign(m.patch.config.providers.loopback.models[0], { contextWindow: 4096, maxTokens: 512 })
+  let sdk = box.sdk([m.patch, preset])
+  const run = async (id, input, ...plan) => {
+    const before = m.requests.length
+    replies.push(...plan)
+    const events = await sdk.prompt(id, input)
+    const wire = m.requests.slice(before).map(r => r.body)
+    const reason = events.at(-1).data.reason
+    t.diagnostic(`${id}: ${wire.map(r => r.tools?.length ? 'main' : 'summary').join(' → ')}: ${reason.kind}`)
+    assert.equal(wire.length, plan.length, JSON.stringify(reason))
+    assert(!events.some(e => e.type === 'llm/retry-started'))
+    const attempts = events.filter(e => e.type === 'assistant/attempt')
+    const messages = events.filter(e => e.type === 'assistant/message')
+    if (plan.at(-1) === overflow) {
+      assert.equal(reason.kind, 'error')
+      assert.match(reason.error.message, /上下文超出模型窗口.*context no longer fits.*4,096/)
+      assert.equal(attempts.length, 1)
+      assert.equal(messages.length, 0)
+      assert(!JSON.stringify(attempts).includes('context no longer fits'))
+    } else {
+      assert.equal(reason.kind, 'completed', JSON.stringify(reason))
+      assert.equal(attempts.length, 0)
+    }
+    const usage = [...attempts, ...messages].flatMap(e => e.data.stream.filter(s => s.chunk?.type === 'usage')
+      .map(s => [s.chunk.usage.inputTokens, s.chunk.usage.outputTokens]))
+    return { wire, usage }
+  }
+  try {
+    await sdk.initialize()
+    // A controlled HTTP rejection, not a claim about how the model tokenizes these characters.
+    const single = await run('single', 'x'.repeat(4100), overflow)
+    assert.deepEqual(single.usage, [])
+    assert.match(JSON.stringify(single.wire[0].messages), /x{4100}/)
+    await sdk.close()
+    // Use the previous successful request's small usage checkpoint to stay below
+    // pre-step pressure, then force recovery with an actual HTTP 400.
+    const compaction = { enabled: true, reserve_tokens: 512, keep_recent_tokens: 0 }
+    sdk = box.sdk([m.patch, preset, { id: plugin, config: { options: { compaction } } }])
+    await sdk.initialize()
+    for (const id of ['still-full', 'recovered']) {
+      const seed = await run(id, 'old-prefix '.repeat(100), 'first answer')
+      assert.deepEqual(seed.usage, [[500, 20]])
+      const stuck = id === 'still-full'
+      const result = await run(id, 'current question', overflow, 'short checkpoint', stuck ? overflow : 'recovered answer')
+      const [first, summary, retry] = result.wire
+      assert.match(JSON.stringify(first.messages), /old-prefix.*current question/)
+      assert.equal(summary.tools?.length ?? 0, 0)
+      assert.match(JSON.stringify(summary.messages), /context summarization assistant.*old-prefix/)
+      assert.deepEqual(retry.tools, first.tools)
+      assert.match(JSON.stringify(retry.messages), /<summary>.*short checkpoint.*current question/)
+      assert.doesNotMatch(JSON.stringify(retry.messages), /old-prefix/)
+      assert.deepEqual(result.usage, stuck ? [[180, 8]] : [[680, 28]])
+    }
+    const next = await run('recovered', 'read the sample', tool('read', { path: 'sample.txt' }), 'finished')
+    assert.match(JSON.stringify(next.wire[0].messages), /short checkpoint.*recovered answer.*read the sample/)
+    assert.match(JSON.stringify(next.wire[1].messages.findLast(m => m.role === 'tool')), /READ-AFTER-COMPACTION/)
+    assert.deepEqual(next.usage, [[500, 20], [500, 20]])
+    await sdk.close()
+    sdk = box.sdk([m.patch, preset, control(box, [], { history: true })])
+    await sdk.initialize()
+    for (const [sessionId, ends, input, output] of [['single', ['error'], 0, 0],
+      ['still-full', ['completed', 'error'], 680, 28], ['recovered', ['completed', 'completed', 'completed'], 2180, 88]]) {
+      await sdk.call('session/resume', { sessionId })
+      const saved = read(join(box.root, 'control.json'))
+      assert.deepEqual(saved.ends, ends)
+      assert.deepEqual(saved.usage, { uncachedInputTokens: input, outputTokens: output, cacheReadTokens: 0, cacheWriteTokens: 0 })
+      const dir = join(box.env.DSH_HOME, plugin, 'sessions', createHash('sha256').update(sessionId).digest('hex'))
+      const meta = read(join(dir, '.state', 'meta.json'))
+      assert.deepEqual([meta.input_tokens, meta.output_tokens], [input, output])
+      assert.equal(meta.status, ends.at(-1) === 'error' ? 'context_full' : 'idle')
+      assert.doesNotMatch(JSON.stringify([saved.messages, read(join(dir, 'transcript.json')).items]), /context no longer fits|上下文超出模型窗口/)
+      if (meta.status === 'context_full') assert.equal(saved.messages.at(-1).role, 'user')
+      t.diagnostic(`${sessionId}: restored ${ends.join(',')}, usage ${input}/${output}`)
+    }
+  } finally { await sdk.close(); m.close() }
 })
 
 test('upgrade, import, Messages, second configuration, automatic + manual summary, reset and follow', async t => {

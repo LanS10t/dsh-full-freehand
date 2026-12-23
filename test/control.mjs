@@ -6,6 +6,12 @@ export const name = 'freehand-test-control'
 export const inject = ['agents', 'commands', 'tools', 'agentPresets']
 export function apply(ctx, config) {
   ctx.on('agent/created', async ({ agent, signal }) => {
+    if (config.history) {
+      const { session } = agent
+      const usage = ctx.get('sessionProjections').getProjections(session, ['tokenUsage']).values.tokenUsage
+      return writeFile(config.file, JSON.stringify({ usage, messages: session.deriveMessages(),
+        ends: session.ownEvents().filter(e => e.type === 'turn/end').map(e => e.data.reason.kind) }))
+    }
     if (config.rebind) {
       if (agent.id !== 'roster') return
       // Use published, live blank agents. select() recomposes them in place;

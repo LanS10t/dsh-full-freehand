@@ -4,11 +4,11 @@
 
 `dsh-full-freehand` 是 [Microsoft FreeHand](https://github.com/microsoft/FreeHand)（固定提交 `3a712af`）的非官方 DeepSeek Harness（DSH）原生插件。它保留 FreeHand 自身的代理循环、可编辑上下文（`transcript.json`）与滚动摘要策略，并接入 DSH 的模型路由、沙箱和权限审批。
 
-> 本文适用于 **0.2.0 本地构建**，在 DSH Desktop `0.3.0-rc.4` 随附的 Web 与 `sdk-preset` 中验证。升级前请留意：原有 `dsh-full-freehand` 会话现在采用 OMP 工具；要继续只用 Bash，请新建会话选择「FreeHand · 原版 Bash」。安装不会替换 DSH 的标准模式。
+> 本文适用于 **0.2.1 本地构建**，目标环境为 DSH Desktop `0.3.0-rc.4` 随附的 Web 与 `sdk-preset`。升级前请留意：原有 `dsh-full-freehand` 会话现在采用 OMP 工具；要继续只用 Bash，请新建会话选择「FreeHand · 原版 Bash」。安装不会替换 DSH 的标准模式。
 
 ## 它能做什么，和 `Oh-My-DSH` 怎么选？
 
-`dsh-full-freehand`（0.2.0）提供两个预设，按需选用：
+`dsh-full-freehand` 提供两个预设，按需选用：
 
 - **默认预设 `dsh-full-freehand`（FreeHand · OMP 原生工具）**：使用 Microsoft FreeHand `3a712af` 主循环与可编辑上下文，直接声明 **OMP 19.8.2 同版 SDK 全部已启用的原生工具**（`tools.commands=false`，不额外附带 DSH/MCP/扩展工具）。
 - **显式预设 `dsh-full-freehand-bash`（FreeHand · 原版 Bash）**：只暴露微软 FreeHand 原版 `bash` 工具，交回 DSH 沙箱与审批策略执行，不加载 OMP 或其他 DSH 工具。
@@ -35,7 +35,7 @@
 # $dsh：DSH Desktop 随附 CLI 的绝对路径（已在 PATH 中可直接用 dsh.cmd）
 $dsh = '<DSH Desktop 安装目录>\resources\runtime\cli\bin\dsh.cmd'
 # 先从当前版本源码打包（见下方高级参考），或使用已构建的本地包。
-$pkg = (Resolve-Path '.\dist\dsh-full-freehand-0.2.0.tgz').Path
+$pkg = (Resolve-Path '.\dist\dsh-full-freehand-0.2.1.tgz').Path
 
 & $dsh plugin --profile web add $pkg --ignore-scripts
 ```
@@ -72,6 +72,7 @@ $pkg = (Resolve-Path '.\dist\dsh-full-freehand-0.2.0.tgz').Path
 FreeHand **自主管理自己的上下文与滚动摘要**（不使用 OMP 主循环的上下文管理）：
 
 - **默认策略**：上游自动压缩默认**关闭**，但在接近上下文窗口边缘时仍保留上游兜底摘要。
+- **超窗处理**：模型拒绝超长请求时，若有可安全裁剪的历史且摘要能缩短上下文，FreeHand 会压缩后重试一次。无法压缩或重试仍超窗时，本轮报错，不把提示写成助手答复。已成功的摘要和调用仍计入用量。单条输入过长时，请缩短输入或换用更大窗口的模型。
 - **查看与调整压缩策略**：`/fh-context` 查看当前开关与阈值；支持直接设置开关和 `threshold_tokens`、`reserve_tokens`、`keep_recent_tokens`（以及在高级设置中按模型覆盖 `compaction.model_overrides`）。
 - **立即手动摘要**：`/fh-compact` 按上游算法立刻压缩上下文，保留近期消息与工具调用配对。
 - **按模型指定阈值**：例如 `/fh-settings compaction.model_overrides {"provider/model":{"threshold_tokens":60000}}`，请替换为实际引用。摘要使用当前模型；如无法安全裁剪或摘要无效，保留原文。DSH 底栏是宿主计量，并非 FreeHand 的压缩阈值。

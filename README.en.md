@@ -4,11 +4,11 @@
 
 `dsh-full-freehand` is an unofficial DeepSeek Harness (DSH) native plugin for [Microsoft FreeHand](https://github.com/microsoft/FreeHand) (pinned commit `3a712af`). It preserves FreeHand's own agent loop, editable transcript (`transcript.json`), and compaction strategy while integrating with DSH model routing, sandboxing, and permission approvals.
 
-> This guide covers the **local 0.2.0 build**, tested with the Web and `sdk-preset` profiles bundled with DSH Desktop `0.3.0-rc.4`. Existing `dsh-full-freehand` sessions now use OMP tools. To keep Bash only, start a new session with **FreeHand · 原版 Bash**. Installation does not replace standard mode.
+> This guide covers the **local 0.2.1 build** for the Web and `sdk-preset` profiles bundled with DSH Desktop `0.3.0-rc.4`. Existing `dsh-full-freehand` sessions now use OMP tools. To keep Bash only, start a new session with **FreeHand · 原版 Bash**. Installation does not replace standard mode.
 
 ## What It Does & How to Choose
 
-`dsh-full-freehand` (0.2.0) ships two presets:
+`dsh-full-freehand` ships two presets:
 
 - **Default preset `dsh-full-freehand` (FreeHand · Native OMP tools)**: Runs Microsoft FreeHand `3a712af`'s loop and editable context while directly declaring **all enabled native tools from the Oh My Pi 19.8.2 SDK** (`tools.commands=false`; no extra DSH/MCP/extension tools attached).
 - **Explicit preset `dsh-full-freehand-bash` (FreeHand · Original Bash)**: Exposes only Microsoft FreeHand's original `bash` tool under DSH sandbox and approval policies, without loading OMP or other DSH tools.
@@ -35,7 +35,7 @@
 # $dsh: absolute path to DSH Desktop's bundled CLI (or `dsh.cmd` if on PATH)
 $dsh = '<DSH Desktop install dir>\resources\runtime\cli\bin\dsh.cmd'
 # Build from this revision first (see Advanced Reference) or use the local package.
-$pkg = (Resolve-Path '.\dist\dsh-full-freehand-0.2.0.tgz').Path
+$pkg = (Resolve-Path '.\dist\dsh-full-freehand-0.2.1.tgz').Path
 
 & $dsh plugin --profile web add $pkg --ignore-scripts
 ```
@@ -72,6 +72,7 @@ Then try a read-only task such as: `Count top-level files by extension in the cu
 FreeHand **manages its own context and rolling compaction** rather than delegating to OMP's main loop:
 
 - **Default policy**: Upstream auto-compaction is **off by default**, while an overflow fallback remains active near the context window limit.
+- **Context overflow**: If the model rejects a request and a safe history summary reduces the context, FreeHand retries once. If compaction is impossible or the retry still overflows, the turn fails without saving the warning as an assistant reply. Successful calls, including summaries, still count toward usage. Shorten an oversized single input or select a model with a larger context window.
 - **Inspect & tune compaction**: `/fh-context` displays the current mode and thresholds; supports `threshold_tokens`, `reserve_tokens`, `keep_recent_tokens`, and per-model overrides (`compaction.model_overrides` via `/fh-settings`).
 - **Compact immediately**: `/fh-compact` summarizes context on demand using FreeHand's algorithm while keeping recent messages and tool-call pairs intact.
 - **Per-model thresholds**: `/fh-settings compaction.model_overrides {"provider/model":{"threshold_tokens":60000}}` (replace the reference). Summaries use the current model. Unsafe cuts or invalid summaries leave the original intact. The DSH footer shows host usage, not the FreeHand threshold.

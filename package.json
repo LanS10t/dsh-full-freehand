@@ -1,6 +1,6 @@
 {
   "name": "dsh-full-freehand",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "FreeHand 智能体与可编辑上下文，默认使用 OMP 原生工具，跟随 DSH 模型与权限",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,

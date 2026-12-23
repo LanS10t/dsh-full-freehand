@@ -5,7 +5,7 @@
 ## 合入前
 
 1. 核对 `git ls-remote --symref origin HEAD` 的默认分支和完整提交，确认本地 `origin/main` 与之相同。把待发内容和最新 `main` 整合到**本地候选提交**，有冲突先核对旧版修复、配置、许可和测试；不能直接用开发分支覆盖 `main`。
-2. 只在用户可见的新版中递增根 `package.json` 稳定版本 `X.Y.Z`，同步 `package-lock.json`。本次已是 **0.1.8 → 0.2.0**，不再加版。保留包名、仓库、`dsh.bundle.patch`、插件和预设 ID。若 `npm run build` 更新了 `src/bash.json`，连同必需源码一起提交。提交标题用用户能看懂的话说明变化，例如「FreeHand 0.2.0：默认启用 OMP 原生工具，可导入 DSH 模型、调整摘要；仅 Bash 请另选预设」。
+2. 只在用户可见的新版中递增根 `package.json` 稳定版本 `X.Y.Z`，同步 `package-lock.json`。保留包名、仓库、`dsh.bundle.patch`、插件和预设 ID。若 `npm run build` 更新了 `src/bash.json`，连同必需源码一起提交。提交标题用用户能看懂的话说明变化，例如「FreeHand 0.2.1：无法恢复的上下文超限改为报错，保留成功摘要的用量」。
 3. 在仓库根运行（Git、tar、Node/npm、Python 和 Bun；版本见 [README](README.md)）：
 
    ```sh

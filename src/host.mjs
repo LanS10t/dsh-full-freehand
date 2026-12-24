@@ -12,8 +12,7 @@ import { bashPreset, configuring, home, initializeSettings, openSettings, sessio
 export const name = 'dsh-full-freehand'
 export const inject = ['agentPresets', 'agents', 'llm', 'tools', 'workingDirectory', 'fs', 'sandboxPolicy', 'attachments']
 const driver = fileURLToPath(new URL('./driver.py', import.meta.url))
-const protocols = new Map([['openai-completions', 'openai-chat'], ['openai-responses', 'openai-responses'],
-  ['anthropic-messages', 'anthropic']])
+const protocols = new Map([['openai-completions', 'openai-chat'], ['openai-responses', 'openai-responses']])
 
 function modelRoute(ctx, config, request, owner) {
   const { options, transport = 'auto' } = config
@@ -33,7 +32,7 @@ function modelRoute(ctx, config, request, owner) {
     if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
         !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
         !protocols.has(api) || Object.keys(route.headers ?? {}).length || Object.keys(model?.headers ?? {}).length) {
-      throw Error('FreeHand 直连仅用于原版 Bash 的无鉴权本机回环服务。已配置模型请用默认 DSH 适配器。')
+      throw Error('FreeHand 直连仅用于无鉴权本机 Chat 或 Responses 测试。Messages 等已配置模型请用默认 DSH 适配器。')
     }
     return { settings: { ...settings, provider: protocols.get(api), api_base: url.href.replace(/\/$/, '') } }
   }
@@ -191,9 +190,6 @@ async function* driveStream(ctx, config, state, request) {
     signal.throwIfAborted()
     const { kind } = packet
     if (kind === 'failure') {
-      if (packet.name === 'ModuleNotFoundError' && packet.message.includes('anthropic')) {
-        throw Error(`${name}: 当前模型使用 Messages 协议。请在插件的 Python 环境安装 requirements-anthropic.txt，或切换到 Responses / Chat 模型。`)
-      }
       throw Error(`${name}: ${packet.name}: ${packet.message}`)
     }
     if (kind === 'adapter') {

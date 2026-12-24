@@ -56,10 +56,14 @@ function answer(spec, response, index) {
 
 function reference(box, config, inputs, mode, steer, fork = false) {
   const source = process.env.FREEHAND_SOURCE
+  // Upstream discovers Bash directly. The Windows PATH may contain only Git's
+  // cmd directory, while the DSH executor already resolves the interpreter.
+  const git = process.env.FREEHAND_GIT || (process.env.ProgramFiles && join(process.env.ProgramFiles, 'Git'))
+  const env = process.platform === 'win32' && git ? { ...box.env, PATH: `${join(git, 'bin')};${box.env.PATH}` } : box.env
   return new Promise((ok, fail) => {
     const args = ['-I', '-B', '-X', 'utf8', resolve('test/reference.py'), ...(source ? [resolve(source)] : [])]
     const proc = execFile(process.env.FREEHAND_PYTHON || (process.platform === 'win32' ? 'python' : 'python3'), args,
-      { cwd: box.cwd, env: box.env, windowsHide: true, timeout: 30000, maxBuffer: 8 << 20 },
+      { cwd: box.cwd, env, windowsHide: true, timeout: 30000, maxBuffer: 8 << 20 },
       (err, stdout) => err ? fail(err) : ok(JSON.parse(stdout)))
     proc.stdin.end(JSON.stringify({ config, inputs, mode, steer, fork }))
   })
@@ -85,11 +89,6 @@ async function compare(box, id, replies, { inputs = ['synthetic input'], mode = 
   })
   const route = model.patch.config.providers.loopback
   if (provider === 'openai-responses') route.api = 'openai-responses'
-  if (provider === 'anthropic') {
-    route.api = 'anthropic-messages'
-    route.baseURL = model.baseURL.replace(/\/v1$/, '')
-    route.models[0].id = 'claude-sonnet-4-6'
-  }
   const config = { context_window: 128000, ...options, model: route.models[0].id, provider,
     auth: 'api_key', api_base: route.baseURL, api_key_env: 'DSH_FF_SYNTHETIC' }
   const commands = replies.flatMap(r => r.tool_calls ?? []).map(c => JSON.parse(c.function.arguments).command)
@@ -517,11 +516,57 @@ test('DSH installed Microsoft Agent differential', async t => {
     assert.equal(run.requests[1].body.prompt_cache_key, run.requests[0].body.prompt_cache_key)
     assert.equal(run.requests[1].body.input.find(item => item.type === 'function_call_output').call_id, 'resp')
   })
-  await t.test('Messages stream and tool_use pairing', { skip: !process.env.FREEHAND_PYTHON }, async () => {
-    const run = await compare(box, 'messages', [{ tool_calls: [call('msg', 'printf messages')] }, 'ok'], {
-      provider: 'anthropic', respond: messages,
-    })
-    assert.match(JSON.stringify(run.requests[1].body.messages), /tool_result/)
+  await t.test('Messages keeps the original prompt, Bash schema and tool pair through the DSH adapter', async () => {
+    const command = 'printf messages', tool = call('msg', command)
+    const m = await loopback((_, res, i) => messages(i % 2 ? 'ok' : { tool_calls: [tool] }, res, i))
+    const route = m.patch.config.providers.loopback
+    route.api = 'anthropic-messages'
+    route.baseURL = m.baseURL.replace(/\/v1$/, '')
+    route.models[0].id = 'claude-sonnet-4-6'
+    const model = route.models[0].id, input = 'run one Bash tool', id = 'messages'
+    const sdk = box.sdk([m.patch, preset, { id: plugin, config: { options: { max_output_tokens: 2048 } } }], allow([command]))
+    try {
+      await sdk.initialize(model)
+      const events = await sdk.prompt(id, input)
+      assert.equal(events.at(-1).data.reason.kind, 'completed')
+      assert.equal(m.requests.length, 2)
+      const [first, second] = m.requests.map(r => r.body)
+      const prompt = body => typeof body.system === 'string' ? body.system : body.system.map(b => b.text).join('')
+      const schema = body => body.tools.map(({ name, description, input_schema }) => ({ name, description, input_schema }))
+      const use = body => body.messages.flatMap(m => m.content).find(b => b.type === 'tool_use')
+      const result = body => body.messages.flatMap(m => m.content).find(b => b.type === 'tool_result')
+      for (const { path, body } of m.requests) {
+        assert.equal(path.split('?')[0], '/v1/messages')
+        assert.equal(body.model, model)
+        assert.equal(body.max_tokens, 2048)
+        assert.deepEqual(body.tools.map(t => t.name), ['bash'])
+        assert.match(prompt(body), /Tool: bash\./)
+        assert.match(JSON.stringify(body.messages), /run one Bash tool/)
+      }
+      assert.deepEqual(use(second), { type: 'tool_use', id: 'msg', name: 'bash', input: JSON.parse(tool.function.arguments) })
+      assert.equal(result(second).tool_use_id, 'msg')
+      assert.match(JSON.stringify(result(second).content), /messages.*exit 0/)
+      const root = privateRoot(box, id)
+      const meta = read(join(root, '.state', 'meta.json'))
+      assert.deepEqual([meta.bash_calls, meta.model_calls, meta.input_tokens, meta.output_tokens], [1, 2, 1000, 80])
+      const view = join(box.cwd, '.dsh-full-freehand', root.split(/[\\/]/).at(-1))
+      assert.deepEqual(read(join(view, 'transcript.json')), read(join(root, 'transcript.json')))
+      if (process.env.FREEHAND_PYTHON) {
+        // DSH owns the Messages envelope, caching and reasoning. Compare the
+        // native input and tool semantics, not SDK-specific cache breakpoints.
+        const ref = await reference(box, { model, provider: 'anthropic', api_base: route.baseURL, auth: 'api_key',
+          api_key_env: route.apiKeyEnv, context_window: 128000, max_output_tokens: 2048 }, [input], 'interactive')
+        assert.equal(m.requests.length, 4)
+        const native = m.requests[2].body, followup = m.requests[3].body
+        assert.equal(normalize(prompt(first), view), normalize(prompt(native), ref.root))
+        assert.deepEqual(schema(first), schema(native))
+        assert.deepEqual(use(second), use(followup))
+        assert.equal(result(second).tool_use_id, result(followup).tool_use_id)
+        for (const key of ['turn', 'model_calls', 'input_tokens', 'output_tokens', 'tool_calls', 'bash_calls', 'status', 'finish_summary']) {
+          assert.equal(meta[key], ref.meta[key], key)
+        }
+      }
+    } finally { await sdk.close(); m.close() }
   })
   await t.test('last-resort compaction after server overflow despite disabled settings', async () => {
     const run = await compare(box, 'overflow', ['ready', { error: 'maximum context length', code: 'context_length_exceeded' }, 'brief', 'done'], {

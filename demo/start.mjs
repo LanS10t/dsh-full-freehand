@@ -7,9 +7,10 @@ import manifest from '../package.json' with { type: 'json' }
 const file = resolve(process.argv[2] || `dist/${manifest.name}-${manifest.version}.tgz`)
 const box = sandbox()
 const m = await loopback((body, res, i) => {
-  const task = body.messages?.findLastIndex(x => x.role === 'user' && !String(x.content).startsWith('[harness]')) ?? -1
-  const query = JSON.stringify(body.messages?.[task]?.content || '')
-  const last = body.messages?.slice(task + 1).findLast(x => x.role === 'tool')
+  const query = JSON.stringify(body.messages?.findLast(x => x.role === 'user')?.content || '')
+  // DSH may project a harness status note as a user block after the result.
+  // A completed answer, not that note, ends the demo's single tool step.
+  const last = body.messages?.findLast(x => x.role === 'tool' || x.role === 'assistant')
   let command = 'wc -l sample.txt', description = '统计示例文件行数'
   if (query.includes('缺失文件')) { command = 'wc -l absent.txt'; description = '验证非零退出' }
   if (query.includes('拒绝测试')) { command = 'printf denied > denied.txt'; description = '拒绝测试，请选择拒绝' }
@@ -18,10 +19,11 @@ const m = await loopback((body, res, i) => {
   let summary
   if (title) summary = '本地演示'
   else if (query.includes('恢复核对')) summary = '已继续本地会话。'
-  else if (last) {
-    if (/^\s*3\s+sample\.txt/m.test(last.content)) summary = '示例文件共有 3 行。'
-    else if (last.content.includes('approval')) summary = '没有批准，命令未执行。'
-    else summary = last.content.includes('[exit 0,') ? '命令执行成功。' : '命令未成功，请展开终端卡核对退出码。'
+  else if (last?.role === 'tool') {
+    const output = typeof last.content === 'string' ? last.content : last.content.map(part => part.text).join('\n')
+    if (/^\s*3\s+sample\.txt/m.test(output)) summary = '示例文件共有 3 行。'
+    else if (output.includes('approval')) summary = '没有批准，命令未执行。'
+    else summary = output.includes('[exit 0,') ? '命令执行成功。' : '命令未成功，请展开终端卡核对退出码。'
   }
   const delta = summary ? { content: summary } : { tool_calls: [{ index: 0, id: `sample${i}`, type: 'function',
     function: { name: 'bash', arguments: JSON.stringify({ command, description }) } }] }

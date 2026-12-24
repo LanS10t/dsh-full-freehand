@@ -7,12 +7,10 @@ import { fileURLToPath } from 'node:url'
 import { Projection } from './projection.mjs'
 import { checkpoint, historySeed } from './history.mjs'
 import { adapterReply } from './adapter.mjs'
-import { toolEngines } from './omp.mjs'
 import { bashPreset, configuring, home, initializeSettings, openSettings, sessionRoot, sessions } from './settings.mjs'
 
 export const name = 'dsh-full-freehand'
-export const inject = ['agentPresets', 'agents', 'llm', 'tools', 'workingDirectory', 'fs', 'sandboxPolicy', 'sandbox', 'subprocess',
-  'approval', 'attachments', 'userQuestions']
+export const inject = ['agentPresets', 'agents', 'llm', 'tools', 'workingDirectory', 'fs', 'sandboxPolicy', 'attachments']
 const driver = fileURLToPath(new URL('./driver.py', import.meta.url))
 const protocols = new Map([['openai-completions', 'openai-chat'], ['openai-responses', 'openai-responses'],
   ['anthropic-messages', 'anthropic']])
@@ -32,7 +30,7 @@ function modelRoute(ctx, config, request, owner) {
     ...(request.reasoningEffort && { reasoning_effort: request.reasoningEffort }) }
   if (transport === 'freehand') {
     const url = route?.baseURL && new URL(route.baseURL)
-    if (!owner.bash || !url || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
+    if (!url || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ||
         !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash ||
         !protocols.has(api) || Object.keys(route.headers ?? {}).length || Object.keys(model?.headers ?? {}).length) {
       throw Error('FreeHand 直连仅用于原版 Bash 的无鉴权本机回环服务。已配置模型请用默认 DSH 适配器。')
@@ -163,7 +161,7 @@ async function* driveStream(ctx, config, state, request) {
     const id = createHash('sha256').update(request.sessionId).digest('hex')
     const root = sessionRoot(request.sessionId)
     const tools = request.tools ?? []
-    if (owner.bash ? tools.length !== 1 || tools[0].name !== 'bash' : !tools.length || tools.some(t => !owner.catalog.entries.has(t.name))) {
+    if (tools.length !== 1 || tools[0].name !== 'bash') {
       throw Error('FreeHand：宿主捕获的工具集与当前预设不一致或不可用，未发送请求。')
     }
     await mkdir(root, { recursive: true, mode: 0o700 })
@@ -175,15 +173,13 @@ async function* driveStream(ctx, config, state, request) {
     signal.throwIfAborted()
     state.worker = startWorker(config.python || (process.platform === 'win32' ? 'python' : 'python3'), home, signal)
     state.worker.send({ root, cwd, visible: view.file, mode: config.mode || 'interactive', user: userInfo().username, httpOnly: httpOnly.has(agent),
-      tools: owner.bash ? undefined : tools.map(({ name, description, parameters }) => ({ type: 'function', name, description, parameters })),
       config: { ...settings, workdir: cwd }, trusted: config.projectInstructions === true, inputs, seed, native,
       promptSuffix: config.promptSuffix, compact: state.compact, retry: state.retry && !inputs.length })
   } else {
     const result = request.messages.findLast(m => m.role === 'tool' && m.toolCallId === state.callId)
     if (!result) throw Error(`${name}: missing host tool result`)
     const text = result.content.filter(b => b.type === 'text').map(b => b.text).join('\n')
-    const images = result.content.some(b => b.type === 'image') ? (await userInputs(ctx, [result], signal))[0].images : undefined
-    state.worker.send({ kind: owner.bash ? 'bash' : 'tool', text, images, stats: state.stats, queued: inputs })
+    state.worker.send({ kind: 'bash', text, stats: state.stats, queued: inputs })
     state.stats = undefined
   }
   const { worker, view } = state
@@ -230,7 +226,7 @@ async function* driveStream(ctx, config, state, request) {
       if (!output) yield { type: 'block-start', index, blockType: 'text' }
       output += text
       yield { type: 'text-delta', index, text }
-    } else if (kind === 'bash' || kind === 'tool' || kind === 'end') {
+    } else if (kind === 'bash' || kind === 'end') {
       releaseSteers(state)
       if (kind === 'end') {
         await worker.stop()
@@ -251,7 +247,7 @@ async function* driveStream(ctx, config, state, request) {
         }
       } else {
         state.callId = packet.callId || randomUUID()
-        call = { type: 'tool-call', id: state.callId, name: packet.name ?? 'bash', arguments: JSON.stringify(packet.args) }
+        call = { type: 'tool-call', id: state.callId, name: 'bash', arguments: JSON.stringify(packet.args) }
         state.call = packet
       }
       break
@@ -272,7 +268,6 @@ async function* driveStream(ctx, config, state, request) {
 
 export function apply(ctx, config) {
   const active = new Map()
-  const tools = toolEngines(ctx)
   function release(agent) {
     const owner = sessions.get(agent)
     const state = owner?.turn
@@ -292,16 +287,15 @@ export function apply(ctx, config) {
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
     const previous = sessions.get(agent)
     if (previous) {
-      if (preset === (previous.bash ? bashPreset : name)) return
+      if (preset === bashPreset) return
       sessions.delete(agent)
       if (previous.prefs.override && previous.initial) agent.model.select(previous.initial)
-      await previous.tools?.dispose()
+      return
     }
-    if (preset !== name && preset !== bashPreset) return
-    const owner = await openSettings(ctx, config, agent, signal, preset === bashPreset)
+    if (preset !== bashPreset) return
+    const owner = await openSettings(ctx, config, agent)
     owner.saved = new Set()
     owner.probes = new Map()
-    if (!owner.bash) owner.tools = tools(owner)
     owner.compact = async signal => {
       if (owner.turn) throw Error('当前会话正在运行，不能同时压缩。')
       await owner.sync(agent.model.current(), signal)
@@ -344,7 +338,7 @@ export function apply(ctx, config) {
   }
   ctx.on('agent-preset/selected', (id, preset) => {
     const agent = ctx.agents.get(id)
-    if (!agent || agent.status === 'running' || !sessions.has(agent) && preset !== name && preset !== bashPreset) return
+    if (!agent || agent.status === 'running' || !sessions.has(agent) && preset !== bashPreset) return
     refresh(agent)
   })
   ctx.on('session/event', (session, event) => {
@@ -358,8 +352,11 @@ export function apply(ctx, config) {
     const owner = sessions.get(agent)
     const preset = ctx.agentPresets.composedPreset(agent.ctx)
     const recorded = ctx.agentPresets.presetForSession(agent.session)
-    if (!owner && ![name, bashPreset].includes(recorded) && ![name, bashPreset].includes(preset)) return next()
-    if (!owner || preset !== (owner.bash ? bashPreset : name) || recorded && recorded !== preset) {
+    // A retired session must not run another preset's tools, even in a profile
+    // that mounted a default instead of rejecting the missing registration.
+    if (recorded === name) throw Error('旧版混合预设已移除。请新建 FreeHand 会话；原记录未迁移。')
+    if (!owner && recorded !== bashPreset && preset !== bashPreset) return next()
+    if (!owner || preset !== bashPreset || recorded && recorded !== preset) {
       throw Error('FreeHand：会话记录与当前预设不匹配，请用原预设恢复或新建会话。')
     }
     if (owner.busy) throw Error('FreeHand：设置或摘要操作尚未完成。')
@@ -409,14 +406,13 @@ export function apply(ctx, config) {
     if (request.purpose === 'compaction' && sessions.has(ctx.agents.get(request.sessionId))) {
       throw Error('FreeHand：请用 /fh-compact 压缩上下文，不混用 DSH 摘要。')
     }
-    if (!state || request.purpose || request === state.dispatch || state.owner.children?.has(request)) return next()
+    if (!state || request.purpose || request === state.dispatch) return next()
     if (state.dispatch || request.signal !== state.signal) throw Error(`${name}: 会话请求与当前调用不匹配。`)
     return stream(ctx, state.owner.config, state, request)
   }, { prepend: true })
   ctx.on('agent/status', ({ agent, status }) => { if (status === 'idle') void release(agent) })
   ctx.on('agent/disposed', ({ agent }) => {
     void release(agent)
-    void sessions.get(agent)?.tools?.dispose()
     sessions.delete(agent)
   })
   ctx.on('dispose', () => Promise.all([...active.values()].map(({ agent }) => release(agent))))

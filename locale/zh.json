@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "FreeHand · OMP 原生工具",
-    "description": "新会话选「FreeHand · OMP 原生工具」，默认跟随 DSH 当前模型。/fh-import 一键导入已有模型，/fh-model 选择与微调，/fh-follow 恢复跟随，/fh-context 上下文压缩，/fh-settings 高级设置。需要 Python 3.10+ 和 Bun 1.4.4+。仅 Bash 请另选「FreeHand · 原版 Bash」。续接或分叉会向当前模型发送历史。"
+    "title": "FreeHand",
+    "description": "用 DSH 模型和 Bash 运行微软 FreeHand，可编辑上下文、压缩长对话。需要 Python 3.10+ 和 Bash。"
   }
 }

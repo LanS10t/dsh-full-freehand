@@ -12,11 +12,11 @@ export const sessionRoot = id => join(home, 'sessions', createHash('sha256').upd
 const fullName = ({ provider, model }) => `${provider}/${model}`
 const same = (left, right) => left?.provider === right?.provider && left?.model === right?.model && left?.reasoningEffort === right?.reasoningEffort
 const defaults = { mode: 'interactive', projectInstructions: false, promptSuffix: '', queue: 'next-step',
+  bash_timeout_s: 120, tool_output_max_chars: 40000,
   max_turns: null, max_cost_usd: null, progress_updates: true, status_line: true,
   request_max_retries: 4, retry_budget_s: null, context_window: null, max_output_tokens: null,
   temperature: null, 'compaction.enabled': false, 'compaction.threshold_tokens': null,
   'compaction.reserve_tokens': 16384, 'compaction.keep_recent_tokens': 20000, 'compaction.model_overrides': {} }
-const original = { bash_timeout_s: 120, tool_output_max_chars: 40000 }
 const isInt = (n, min = 0) => Number.isSafeInteger(n) && n >= min
 const validators = {
   mode: x => ['interactive', 'web', 'headless'].includes(x),
@@ -34,9 +34,7 @@ const validators = {
       Object.entries(item).every(([k, v]) => ['threshold_tokens', 'reserve_tokens', 'keep_recent_tokens'].includes(k) && validators[`compaction.${k}`](v))),
 }
 
-function validate(key, value, bash) {
-  if (key.startsWith('omp.') && !bash) return // validated by OMP Setting.assertWritable before storage
-  if (!(Object.hasOwn(defaults, key) || bash && Object.hasOwn(original, key))) throw Error(`不支持的选项：${key}`)
+function validate(key, value) {
   const test = validators[key] ?? (x => typeof x === 'boolean')
   if (!test(value)) throw Error(`${key} 值无效，请查看 /fh-settings 或用 reset 恢复。`)
 }
@@ -55,22 +53,23 @@ async function store(file, prefs) {
 // Never copy a provider, headers or credential into our preferences. The catalog's
 // provider/model pair is the host-owned, revocable authorization reference.
 async function resolveRoute(ctx, selection, signal) {
-  if (!selection || selection.provider === 'ohmydsh' || !await ctx.llm.isModelInCatalog(selection.provider, selection.model)) {
+  if (!selection || !await ctx.llm.isModelInCatalog(selection.provider, selection.model)) {
     throw Error(`模型 ${selection ? fullName(selection) : ''} 不可用，请在 DSH 选择有效模型或用 /fh-follow 恢复跟随。`)
   }
   await ctx.llm.resolveCallConfig(selection, signal)
   return ctx.llm.resolveModelInfo(selection.provider, selection.model, signal)
 }
 
-function effective(base, prefs, selection, bash) {
+function effective(base, prefs, selection) {
   const options = { ...base.options, compaction: { ...base.options?.compaction } }
-  const config = { ...base, mode: base.mode ?? defaults.mode, options, omp: { ...base.omp } }
+  const config = { ...base, mode: base.mode ?? defaults.mode, options }
   const controls = prefs.controls?.[fullName(selection)] ?? {}
   for (const [key, value] of Object.entries({ ...prefs.values, ...controls })) {
-    if (bash && key.startsWith('omp.') || !bash && Object.hasOwn(original, key)) continue
-    validate(key, value, bash)
-    if (key.startsWith('omp.')) config.omp[key.slice(4)] = value
-    else if (key.startsWith('compaction.')) options.compaction[key.slice(11)] = value
+    // Older profiles share preferences with a retired preset. Leave unknown
+    // keys on disk for rollback, but never project them into the runtime.
+    if (!Object.hasOwn(defaults, key)) continue
+    validate(key, value)
+    if (key.startsWith('compaction.')) options.compaction[key.slice(11)] = value
     else if (['mode', 'projectInstructions', 'queue', 'promptSuffix'].includes(key)) config[key] = value
     else if (key === 'temperature') options.request_extra = { ...options.request_extra, temperature: value }
     else options[key] = value
@@ -84,7 +83,7 @@ function effective(base, prefs, selection, bash) {
 
 function values(state) {
   const { options, mode, projectInstructions, promptSuffix, queue } = state.config
-  const result = { ...defaults, ...(state.bash && original), mode, projectInstructions: !!projectInstructions,
+  const result = { ...defaults, mode, projectInstructions: !!projectInstructions,
     promptSuffix: promptSuffix ?? '', queue: queue ?? 'next-step',
     ...(mode === 'headless' && { max_turns: 1000, progress_updates: false }),
     context_window: state.info?.context?.contextWindow ?? null, max_output_tokens: state.info?.defaultMaxTokens ?? null,
@@ -94,28 +93,25 @@ function values(state) {
     const id = key.split('.').at(-1)
     if (Object.hasOwn(src, id)) result[key] = src[id]
   }
-  for (const [key, value] of Object.entries(state.catalog?.values ?? {})) result[`omp.${key}`] = value
   return result
 }
 
-export async function openSettings(ctx, base, agent, signal, bash) {
+export async function openSettings(ctx, base, agent) {
   const profile = ctx.get('profileContext')?.name || 'default'
   const file = join(home, 'preferences', `${encodeURIComponent(profile)}.json`)
   const prefs = await load(file)
   const initial = agent.model.current()
-  const state = { agent, profile, prefs, file, bash, base, initial }
+  const state = { agent, prefs, file, initial }
   sessions.set(agent, state)
   if (prefs.override && !same(prefs.override, initial)) agent.model.select(prefs.override)
   state.configure = async (selection, next, signal) => {
-    const config = effective(base, next, selection, bash)
+    const config = effective(base, next, selection)
     const info = await resolveRoute(ctx, selection, signal)
-    const catalog = await state.tools?.prepare(config, selection, info, signal)
     if (next !== state.prefs) await store(file, next)
-    Object.assign(state, { prefs: next, config, info, selection, catalog, error: undefined })
-    state.tools?.publish(catalog)
+    Object.assign(state, { prefs: next, config, info, selection, error: undefined })
   }
   state.sync = async (selection, signal) => {
-    if (!same(selection, state.selection) || state.error || state.tools?.changed()) {
+    if (!same(selection, state.selection) || state.error) {
       let next = state.prefs
       if (next.override && !same(next.override, selection)) {
         next = { ...state.prefs }
@@ -132,7 +128,7 @@ export async function initializeSettings(state, signal) {
   try { await state.configure(selection, state.prefs, signal) }
   catch (error) {
     signal?.throwIfAborted()
-    // Keep the command surface available even if a model was removed or Bun is missing.
+    // Keep /fh-follow available even if a model was removed.
     state.error = error
   }
 }
@@ -167,7 +163,6 @@ export function commands(ctx) {
     add('fh-import', 'FreeHand · 一键导入 DSH 已有模型引用，不复制密钥、不改当前选择', null, async state => {
       const models = []
       for (const { id } of ctx.llm.listProviders()) {
-        if (id === 'ohmydsh') continue
         for (const { provider, id: model } of await ctx.llm.listModels(id)) models.push({ provider, model })
       }
       const next = { ...state.prefs, models }
@@ -199,20 +194,21 @@ export function commands(ctx) {
     add('fh-tools', 'FreeHand · 查看本会话实际可用工具及权限', null, state => {
       if (state.error) throw state.error
       const tools = ctx.tools.getAll(state.agent).map(t => t.name)
-      return `${state.bash ? '微软 FreeHand 原版' : 'OMP 19.8.2'} · ${tools.length} 项 · ${ctx.sandboxPolicy.resolve({ session: state.agent.session }).mode}\n${tools.join('、')}`
+      return `FreeHand · ${tools.length} 项 · ${ctx.sandboxPolicy.resolve({ session: state.agent.session }).mode}\n${tools.join('、')}`
     })
-    add('fh-settings', 'FreeHand · 高级选项、实际值、按项修改或恢复默认', '键 [JSON 值或 reset]，例如 omp.read.defaultLimit 50', async (state, input, signal) => {
+    add('fh-settings', 'FreeHand · 查看、调整设置或恢复默认', '键 [JSON 值或 reset]，例如 bash_timeout_s 60', async (state, input, signal) => {
       const [, key, raw] = /^(\S*)(?:\s+([\s\S]+))?$/.exec(input)
       const model = fullName(state.agent.model.current())
       const local = ['temperature', 'max_output_tokens', 'context_window'].includes(key)
       if (raw !== undefined) {
+        if (!Object.hasOwn(defaults, key)) throw Error(`不支持的选项：${key}`)
         const next = structuredClone(state.prefs)
         const target = local ? ((next.controls ??= {})[model] ??= {}) : (next.values ??= {})
         if (raw === 'reset') delete target[key]
         else {
           let value
           try { value = JSON.parse(raw) } catch { throw Error('选项值必须是 JSON；字符串请加双引号，或填 reset 恢复默认。') }
-          validate(key, value, state.bash)
+          validate(key, value)
           target[key] = value
         }
         await state.configure(state.agent.model.current(), next, signal)
@@ -236,7 +232,7 @@ export function commands(ctx) {
           target[keys[0]] = mode === 'on'
           numbers.forEach((raw, index) => {
             const n = raw === 'null' ? null : Number(raw)
-            validate(keys[index + 1], n, state.bash)
+            validate(keys[index + 1], n)
             target[keys[index + 1]] = n
           })
         }
@@ -250,7 +246,8 @@ export function commands(ctx) {
     add('dsh-full-freehand', 'FreeHand · 当前模型、会话用量、权限和设置入口', null, async state => {
       if (state.error) throw state.error
       const meta = await load(join(sessionRoot(state.agent.id), '.state', 'meta.json'))
-      return [modelStatus(state), `调用 ${meta.model_calls ?? 0} 次 · 上下文 ${meta.last_context_tokens ?? 0} tokens · 工具调用 ${meta.tool_calls ?? 0} 次 · 权限 ${ctx.sandboxPolicy.resolve({ session: state.agent.session }).mode}`,
+      return ['FreeHand 仅使用 Bash。可编辑工作区对话记录，用 /fh-compact 压缩长对话。',
+        modelStatus(state), `调用 ${meta.model_calls ?? 0} 次 · 上下文 ${meta.last_context_tokens ?? 0} tokens · 工具调用 ${meta.tool_calls ?? 0} 次 · 权限 ${ctx.sandboxPolicy.resolve({ session: state.agent.session }).mode}`,
         '/fh-import 导入已有模型 · /fh-tools 工具列表 · /fh-context 压缩策略 · /fh-compact 立即摘要 · /fh-settings 高级选项',
         '续接或分叉会向当前模型发送历史；跨信任域请新建会话。停止不会撤回已发送的内容或回滚文件。'].join('\n')
     })

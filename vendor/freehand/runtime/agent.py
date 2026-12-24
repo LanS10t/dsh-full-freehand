@@ -1968,9 +1968,7 @@ class Agent:
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
                 if result is None:
                     try:
-                        if getattr(self, "host_tools", None) is not None:
-                            result = self.tool_host(name, args, call.get("call_id"))
-                        elif name == "bash":
+                        if name == "bash":
                             result = self.tool_bash(args, k)
                         else:
                             result = f"unknown tool {name}"

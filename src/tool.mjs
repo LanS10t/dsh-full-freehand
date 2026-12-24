@@ -11,9 +11,10 @@ export const inject = ['tools', 'shell', 'shellEnv', 'sandboxPolicy', 'workingDi
 function windowsPath(configured) {
   const path = process.env.PATH || ''
   const candidates = configured ? [configured] : [
-    join(process.env.ProgramFiles || 'C:/Program Files', 'Git', 'bin'),
+    ...(process.env.ProgramFiles ? [join(process.env.ProgramFiles, 'Git', 'bin')] : []),
     ...(process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'bin')] : []),
-    ...path.split(delimiter).filter(dir => /[\\/]Git[\\/](usr[\\/])?bin$/i.test(dir)),
+    ...path.split(delimiter).filter(dir => /[\\/]Git[\\/](usr[\\/])?(?:bin|cmd)$/i.test(dir))
+      .map(dir => dir.replace(/([\\/])cmd$/i, '$1bin')),
   ]
   const bin = candidates.find(dir => isAbsolute(dir) && existsSync(join(dir, 'bash.exe')))
   if (!bin) throw Error('未找到 Git Bash。请安装 Git for Windows，或将 dsh-full-freehand 的 gitBashDir 设为包含 bash.exe 的绝对目录并重启 DSH。')
@@ -95,7 +96,7 @@ export function apply(ctx) {
       const cause = process.platform === 'win32' && policy.mode !== 'danger-full-access'
         ? await restrictedBashFailure(ctx, state, policy, cwd, env, signal) : undefined
       if (cause) {
-        if (state.restrictedOnly) throw Error(`Windows 受限 Bash 无法${cause}，未执行命令。当前配置不申请完整访问。`)
+        if (state.restrictedOnly || policy.mode === 'read-only') throw Error(`Windows 受限 Bash 无法${cause}，未执行命令。当前配置不申请完整访问。`)
         state.denied ??= new Set()
         if (state.denied.has(args.command)) throw Error('bash: 已拒绝本轮的相同命令，未重复请求授权。')
         const reason = `仅本次允许完整访问（danger-full-access）？Windows 已阻止受限 Git Bash ${cause}。允许后此命令将不受工作区沙箱限制；拒绝则不执行。\n目录：${cwd}\n命令：${args.command}`

@@ -98,22 +98,6 @@ class HostAgent(agent.Agent):
         # explicitly selected, credential-free loopback endpoints.
         return None, 'dsh' if self.native_adapter else 'none'
 
-    @property
-    def tools(self):
-        return super().tools if self.host_tools is None else self.host_tools
-
-    def tool_host(self, name, args, call_id):
-        if not any(spec['name'] == name for spec in self.host_tools):
-            return f'unknown tool {name}'
-        response = self.exchange('tool', name=name, args=args, callId=call_id)
-        self.tool_cut = True
-        self.journal('tool_result', tool=name, chars=len(response['text']))
-        for item in response.get('queued', []):
-            self.queue_message(item['text'], item['images'])
-        if response.get('images'):
-            return [{'type': 'input_text', 'text': response['text']}, *response['images']]
-        return response['text']
-
     def fallback_http(self, detail):
         super().fallback_http(detail)
         send('fallback')
@@ -272,10 +256,6 @@ def drive(req, runtime):
     session.skill_dirs = lambda cwd, project=True: []
     # No subprocess (including git rev-parse) may inherit the bridge's protocol pipe.
     session.git_root = lambda path: next((p for p in (path, *path.parents) if (p / '.git').exists()), None)
-    runtime.host_tools = req.get('tools')
-    if runtime.host_tools is not None:
-        environment = session.environment
-        session.environment = lambda cwd: re.sub(r'^shell: .*$', 'shell: OMP bash', environment(cwd), flags=re.M)
     runtime.visible = req['visible']
     runtime.user = req['user']
     runtime.log_to_stderr = False
@@ -288,9 +268,6 @@ def drive(req, runtime):
         raise ValueError('request_extra 必须是 JSON 对象，不能覆盖模型、提示、工具或对话历史。')
     agent._compaction.validate(cfg.get('compaction'))
     prompt = session.PROMPT.read_text(encoding='utf-8')
-    if runtime.host_tools is not None:
-        names = ', '.join(tool['name'] for tool in runtime.host_tools)
-        prompt = prompt.replace('Tool: bash.', f'Tools: {names}. Follow their declared argument schemas.')
     if req['mode'] == 'web':
         prompt += session.DISPLAY_NOTE
     if interactive:

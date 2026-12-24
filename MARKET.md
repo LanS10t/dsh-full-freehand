@@ -5,15 +5,15 @@
 ## 合入前
 
 1. 核对 `git ls-remote --symref origin HEAD` 的默认分支和完整提交，确认本地 `origin/main` 与之相同。把待发内容和最新 `main` 整合到**本地候选提交**，有冲突先核对旧版修复、配置、许可和测试；不能直接用开发分支覆盖 `main`。
-2. 只在用户可见的新版中递增根 `package.json` 稳定版本 `X.Y.Z`，同步 `package-lock.json`。保留包名、仓库、`dsh.bundle.patch`、插件和预设 ID。若 `npm run build` 更新了 `src/bash.json`，连同必需源码一起提交。提交标题用用户能看懂的话说明变化，例如「FreeHand 0.2.1：无法恢复的上下文超限改为报错，保留成功摘要的用量」。
-3. 在仓库根运行（Git、tar、Node/npm、Python 和 Bun；版本见 [README](README.md)）：
+2. 递增 `package.json` 和 `package-lock.json` 的稳定版本 `X.Y.Z`。保留包、仓库、`dsh.bundle.patch` 和原版 Bash 预设 `dsh-full-freehand-bash`。0.3.0 移除了旧混合预设 `dsh-full-freehand`，不可将该 ID 重新绑定给 Bash。提交说明要写明会话影响。若构建更新 `src/bash.json`，一并提交。
+3. 在仓库根先 `npm ci --ignore-scripts` 安装开发依赖，再运行（Git、tar、Node/npm 和 Python；版本见 [README](README.md)）：
 
    ```sh
-   bun --no-install scripts/check-market.mjs origin/main
+   node scripts/check-market.mjs origin/main
    ```
 
    这是离线预检，不拉取远端、安装依赖或发布。只检查 **HEAD**，不包含工作区修改。可将 `origin/main` 换成刚核对过的线上完整 SHA。检查从 `git archive` 解出的源码、身份、稳定版本递增、锁、预设、上游校验、预生成声明、入口加载和禁用脚本的临时打包；输出两端提交与临时包 SHA256，不写现有 `dist/`。同版提交亦拒绝作为新版，不能只改提交说明来触发更新。
-4. 用隔离 HOME、`DSH_HOME` 和测试 profile 试装**候选 Git 快照**，不要带工作区 `node_modules` 或借用已有 `dist`。允许联网解析运行依赖，禁用安装脚本。分别验证空白安装及从旧 Git 版本升级，检查原 profile 的 `cordis.patch.yml`、既有会话恢复、模型选择、工具续轮及审批。原 `dsh-full-freehand` 会话升级后使用 OMP；要只用 Bash，另开会话选择「FreeHand · 原版 Bash」。
+4. 用独立的 HOME、`DSH_HOME`、缓存和工作区试装候选 Git 快照。只用真实的本地 Git 地址和提交，不伪造公网来源、不链接已有依赖、禁用安装脚本。检查全新安装以及从 0.2.1 升级：原 Bash 会话重启可续；旧混合 ID 在模型请求前停止，不能改用标准工具。核对 profile 补丁、偏好、旧记录、空白会话切换、审批和压缩。在同仓 0.2.1 完整提交锁上演练回退。升级前先通知用户改选默认预设并保留旧任务的必要摘要，见 [升级说明](README.md#从-02x-升级)。
 
 > **Windows 文件占用**：若升级时文件被占用（如 pnpm 报 `EPERM`），先停止任务，正常退出使用该 profile 的 DSH 实例，待占用解除后再升级。不要强杀 Bun 等进程或强行热更。升级失败后先核对实际安装版本和配置，不要假定已自动回滚。
 
@@ -26,6 +26,6 @@
 
 ## 目录描述草案（新版上线后另行授权修改）
 
-**中文**：在 DSH 中运行微软 FreeHand 智能体，保留可编辑的对话记录与滚动摘要。默认使用 OMP 原生工具，跟随 DSH 当前模型和权限审批；也可独立选择模型或切换到仅 Bash 的原版预设。
+**中文**：在 DSH 中运行微软 FreeHand，沿用当前模型和宿主审批。只用 Bash 完成任务，可编辑上下文、压缩长对话。
 
-**English**: Run Microsoft FreeHand in DSH with an editable transcript and rolling summaries. Use native OMP tools with DSH's current model and approval policy by default, choose a separate model, or switch to the original Bash-only preset.
+**English**: Run Microsoft FreeHand using your DSH model and approval policy. Work with Bash alone, edit context and summarize long conversations.

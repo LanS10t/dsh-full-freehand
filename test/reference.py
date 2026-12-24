@@ -7,14 +7,12 @@ import sys
 
 base = Path(__file__).resolve().parents[1]
 source = Path(sys.argv[1]) if len(sys.argv) > 1 else base / 'vendor'
-sys.path.insert(0, str(base / 'scripts'))
-from vendor import original
 lock = json.loads((base / 'upstream.lock.json').read_bytes())
 for name, sha in lock['sha256'].items():
     if name.startswith('src/'):
         path = source / name[4:]
         data = path.read_bytes()
-        assert hashlib.sha256(original(name, data) if source == base / 'vendor' else data).hexdigest() == sha, name
+        assert hashlib.sha256(data).hexdigest() == sha, name
 sys.path.insert(0, str(source))
 from freehand import session
 from freehand.runtime.agent import Agent

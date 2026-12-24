@@ -13,10 +13,9 @@ const plugin = 'dsh-full-freehand'
 const archive = resolve(process.env.FREEHAND_ARCHIVE || `dist/${plugin}-${JSON.parse(readFileSync('package.json')).version}.tgz`)
 const read = file => JSON.parse(readFileSync(file, 'utf8'))
 const preset = { id: 'agent-preset-registry', config: { default: `${plugin}-bash` } }
-// These differential cases deliberately select the original FreeHand transport
-// on an unauthenticated loopback endpoint, not the product's default OMP preset.
+// Use the upstream transport on unauthenticated loopback for differential cases.
 function sandbox() {
-  const box = isolated({ dependencies: process.env.FREEHAND_DEPS || 'node_modules' })
+  const box = isolated()
   const sdk = box.sdk
   box.sdk = (patches, ...args) => {
     const route = patches.find(p => p.id === 'llm-pi-ai')?.config.providers
@@ -657,8 +656,9 @@ test('DSH installed Microsoft Agent differential', async t => {
       assert(!existsSync(join(box.cwd, 'denied.txt')))
     } finally { await sdk.close(); m.close() }
   })
-  await t.test('read-only session never projects transcript into workspace', async () => {
-    const m = await loopback((_, res, i) => answer('ok', res, i))
+  await t.test('read-only session never projects transcript or offers full access to write', async () => {
+    const command = 'printf forbidden > read-only-check.txt'
+    const m = await loopback((_, res, i) => answer(i === 1 ? { tool_calls: [call('no-write', command)] } : 'ok', res, i))
     let sdk = box.sdk([m.patch, preset])
     const sessionId = 'readonly'
     try {
@@ -674,6 +674,9 @@ test('DSH installed Microsoft Agent differential', async t => {
       assert.equal(events.at(-1).data.reason.kind, 'completed')
       assert.deepEqual(read(file), before)
       assert.match(JSON.stringify(m.requests.at(-1)), /private input/)
+      assert(events.some(e => e.type === 'tool/result' && e.data.message.isError))
+      assert(!events.some(e => e.type === 'approval/asked'))
+      assert(!existsSync(join(box.cwd, 'read-only-check.txt')))
     } finally { await sdk.close(); m.close() }
   })
   await t.test('provider switch converts the prior conversation on session resume', async () => {

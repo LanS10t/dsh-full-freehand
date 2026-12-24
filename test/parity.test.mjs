@@ -558,7 +558,11 @@ test('DSH installed Microsoft Agent differential', async t => {
           api_key_env: route.apiKeyEnv, context_window: 128000, max_output_tokens: 2048 }, [input], 'interactive')
         assert.equal(m.requests.length, 4)
         const native = m.requests[2].body, followup = m.requests[3].body
-        assert.equal(normalize(prompt(first), view), normalize(prompt(native), ref.root))
+        // The editable file uses Responses items even when DSH sends Messages.
+        // Each prompt must tell the model the image syntax for its own file.
+        assert.match(prompt(native), /add it as an image block/)
+        assert.equal(normalize(prompt(first), view),
+          normalize(prompt(native), ref.root).replace('add it as an image block', 'add it as an input_image part'))
         assert.deepEqual(schema(first), schema(native))
         assert.deepEqual(use(second), use(followup))
         assert.equal(result(second).tool_use_id, result(followup).tool_use_id)
